@@ -368,7 +368,8 @@ async function readAccountMetadata(session,info,state){
   if(prev?.verified){entries.push(prev);continue;}
   let details=null;try{details=await eb("/accounts/"+a.uid+"/details");}catch{/* No account data is exposed or guessed on error. */}
   const tokens=[...new Set([...(prev?.tokens||[]),...internalAccountTokens(meta?.account_id),...internalAccountTokens(details?.account_id),...(Array.isArray(details?.all_account_ids)?details.all_account_ids:[]).flatMap(x=>internalAccountTokens(x))])];
-  const savingsName=a.savingsName===true||isSavingsName(a.details)||isSavingsName(a.product)||isSavingsName(details?.details)||isSavingsName(details?.product);
+  const label=details?.details||meta?.details||a.details;
+  const savingsName=label?isSavingsName(label):a.savingsName===true||isSavingsName(details?.product)||isSavingsName(meta?.product)||isSavingsName(a.product);
   const savingsType=a.savingsType===true||a.cash_account_type==="SVGS"||details?.cash_account_type==="SVGS";
   entries.push({id,tokens,savingsName,savingsType,verified:!!details&&(!!details.details||!!details.product||!!details.cash_account_type||tokens.length>0)});
  }
@@ -440,7 +441,7 @@ async function collectBudget(u:string,months:number,state:any={}){
   }while(continuation);
  }
  for(const k of ambiguous)records.delete(k);
- const all=detectInternal([...records.values()].map(r=>({...r,category:spendMerchant(r).category})));
+ const all=detectInternal([...records.values()].map(r=>({...r,category:spendMerchant(r).category,refund:spendRecord(r).refund})));
  if(unidentified===accounts.length)throw new SafeError(422,"Ingen konti har sikker kontoidentifikation.");
  const dates=all.map(x=>x.date).sort();
  const balanceData=await collectBalances(session,info,today,state,accountMeta);
@@ -671,6 +672,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  clean.state={...clean.state,suggestions:(clean.state.suggestions||[]).filter(a=>!a.samples.some(r=>moved.has(r.key)))};
  const view=budgetView(clean,selected,connected);
  const archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-11),today);
+ rememberInternal(d.state,archive.rows);
  const analysis=refundMatches(d.state,archive.rows,ledger);
  const netLedger=ledgerRefunds(ledger,analysis),bank=balanceSummary(d.state,await balanceSessionTag(u,connected),connected);
  const conn=await rpc("l2c_bank_status",{p_owner:u});
@@ -836,9 +838,9 @@ function chooseSavingsAccount(accounts,previousId){
  if(exact.length===1)return exact[0].id;
  if(exact.length>1)return exact.some(a=>a.id===previousId)?previousId:null;
  // Stable previously identified account; do not assume all savings accounts are the designated account.
- if(previousId&&accounts.some(a=>a.id===previousId))return previousId;
- const typed=accounts.filter(a=>a.savingsType===true||a.cash_account_type==="SVGS");
- return typed.length===1&&accounts.every(a=>a.detailsKnown===true||a.cash_account_type)?typed[0].id:null;
+ if(previousId&&accounts.some(a=>a.id===previousId&&!a.detailsKnown))return previousId;
+ // The owner designated the named account, not every account with a savings product type.
+ return null;
 }
 function savingsProtection(state,bank){
  const settings=financeSettings(state),accounts=bank?.accounts||[];
@@ -874,7 +876,8 @@ function dailyBudget(cash,reserve,info,today,range){
 }
 async function archiveAnalysis(u,state,from,to){
  if(!state.spendingEnabled)return {rows:[],blocks:[]};
- const end=monthIndex(to),start=Math.max(end-23,monthIndex(from)-6);
+ // Use the same retained history for both Budget and Spending, independent of filters.
+ const end=monthIndex(to),start=end-23;
  const blocks=[];
  for(let m=start;m<=end;m+=12){
   const batch=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(m),p_to:monthAt(Math.min(end,m+11))});
@@ -1062,7 +1065,7 @@ async function spendingAction(u:string,input:any){
   if(!await rpc("l2c_spending_clear",{p_owner:u,p_revision:d.revision+1}))throw new SafeError(409,"Forbrug er slået fra, men sletning skal forsøges igen.");
   return {enabled:false,connected:!!conn.connected};
  }
- if(!d.state.spendingEnabled)return {enabled:false,connected:!!conn.connected,cycle:cycleInfo(d.state,budgetToday())};
+ if(!d.state.spendingEnabled)return {enabled:false,connected:!!conn.connected,cycle:cycleInfo(d.state,budgetToday()),consent:consentNotice(conn)};
  await refreshStoredInternal(u,d.state);
  const today=budgetToday(),info=cycleInfo(internalClean(d.state,{rows:[]}).state,today);
  const activePeriod=input.budgetPeriod===true&&info.ready?info.periods.find(x=>x.month===cycleSelect(info,input.budgetMonth,today)):null;
@@ -1117,13 +1120,18 @@ async function spendingAction(u:string,input:any){
  }
  const view=spendView(d.state,rows,ledger,range,analysis);
  const bank=balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected);
- const reconciliation=range.to===today&&(activePeriod||sameMonth)?budgetBalanceBridge(d.state,ledger,rows,view,b,range,bank,decoded):null;
- const cash=range.to===today&&(activePeriod||sameMonth)&&b&&bank?.enabled?cashBudget(d.state,rows,range,bank,decoded,combined,b,view):null;
+ const currentBudget=range.to===today&&(activePeriod?.open||(!info.ready&&sameMonth));
+ const anchorDate=d.state.lastFetch?.to;
+ const cashRange=currentBudget&&anchorDate&&anchorDate>=range.from&&anchorDate<=range.to?{from:range.from,to:anchorDate}:range;
+ const cashBlocks=decoded.filter(p=>p.month<=monthAt(monthIndex(cashRange.to)));
+ const cashView=cashRange.to===range.to?view:spendView(d.state,rows,ledger,cashRange,analysis);
+ const reconciliation=currentBudget?budgetBalanceBridge(d.state,ledger,rows,cashView,b,cashRange,bank,cashBlocks):null;
+ const cash=currentBudget&&b&&bank?.enabled?cashBudget(d.state,rows,cashRange,bank,cashBlocks,combined,b,cashView):null;
  const reserve=savingsProtection(d.state,bank);
- const daily=range.to===today&&(activePeriod||sameMonth)?dailyBudget(cash,reserve,info,today,range):null;
+ const daily=currentBudget?dailyBudget(cash,reserve,info,today,range):null;
  const limits=financeSettings(d.state).limits;
  const categoryTotals={};for(const r of view.rows)if(!r.excluded)categoryTotals[r.category]=(categoryTotals[r.category]||0)+minor(r.amount);
- const categoryGoals=(activePeriod||sameMonth)?Object.entries(limits).map(([category,limit])=>({category,limit,spent:(categoryTotals[category]||0)/100})):[]; 
+ const categoryGoals=(activePeriod||(!info.ready&&sameMonth))?Object.entries(limits).map(([category,limit])=>({category,limit,spent:(categoryTotals[category]||0)/100})):[]; 
  return {enabled:true,connected:!!conn.connected,...view,reconciliation,cash,comparison,reserve,daily,categoryGoals,consent:consentNotice(conn),refunds:{matched:[...analysis.links.values()].filter(x=>x.original.date>=range.from&&x.original.date<=range.to).length,unmatched:analysis.uncertain.filter(id=>rows.some(r=>r.id===id&&r.date>=range.from&&r.date<=range.to)).length},categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
