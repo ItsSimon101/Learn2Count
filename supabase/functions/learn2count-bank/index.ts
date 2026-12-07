@@ -224,6 +224,7 @@ async function collectBudget(u:string,months:number){
  const all=[...records.values()],pairs=new Map<string,any[]>();
  for(const x of all){const k=x.date+"|"+Math.round(Math.abs(x.amount)*100);const a=pairs.get(k)||[];a.push(x);pairs.set(k,a);}
  for(const x of all){const a=pairs.get(x.date+"|"+Math.round(Math.abs(x.amount)*100))||[];x.transfer=a.some(y=>y.account!==x.account&&y.amount===-x.amount);}
+ if(unidentified===accounts.length)throw new SafeError(422,"Ingen konti har sikker kontoidentifikation.");
  const dates=all.map(x=>x.date).sort();
  return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified};
 }
@@ -236,7 +237,7 @@ function mergeBudget(state:any,result:any){
   const rows=by.get(a.id)||[],byMonth=new Map<number,any[]>();
   for(const r of rows){const m=monthIndex(r.date);if(((m-a.anchor)%a.cadence+a.cadence)%a.cadence!==0||r.transfer&&a.kind!=="savings")continue;const arr=byMonth.get(m)||[];arr.push(r);byMonth.set(m,arr);}
   const samples=new Map(a.samples.filter((r:any)=>r.date>=minimum).map((r:any)=>[monthIndex(r.date),r]));
-  a.uncertain=[];
+  a.uncertain=(a.uncertain||[]).filter((m:string)=>m<result.requestedFrom);
   for(const [m,rs] of byMonth){if(rs.length!==1){a.uncertain.push(monthAt(m));continue;}const r=rs[0],old:any=samples.get(m);
    if(old&&old.key!==r.key){a.uncertain.push(monthAt(m));continue;}
    samples.set(m,{key:r.key,date:r.date,amount:Math.abs(r.amount)});
@@ -246,13 +247,13 @@ function mergeBudget(state:any,result:any){
  const already=new Set([...state.agreements.map((x:any)=>x.id),...state.ignored]);
  const suggestions=[];
  for(const [id,rs] of by){
-  if(already.has(id)||rs.some(r=>r.transfer))continue;
+  if(already.has(id)||rs.some(r=>r.transfer)&&rs.some(r=>r.amount>0))continue;
   const cadence=cadenceFor(rs,rs.some(r=>r.ident.direct),rs.some(r=>r.ident.card));
   if(!cadence)continue;
   const sorted=rs.sort((a,b)=>a.date.localeCompare(b.date)),last=sorted[sorted.length-1];
   if(monthIndex(result.to)-monthIndex(last.date)>cadence+1)continue;
   const samples=sorted.map(r=>({key:r.key,date:r.date,amount:Math.abs(r.amount)}));
-  suggestions.push({id,name:last.ident.name,kind:last.amount>0?"income":"expense",cadence,anchor:monthIndex(last.date),samples,active:true,uncertain:[]});
+  suggestions.push({id,name:last.ident.name,kind:last.amount>0?"income":rs.some(r=>r.transfer)?"savings":"expense",transfer:rs.some(r=>r.transfer),cadence,anchor:monthIndex(last.date),samples,active:true,uncertain:[]});
  }
  // Preserve existing proposals from long-history analysis when a short daily window cannot establish their interval.
  const merged=new Map(state.suggestions.filter((a:any)=>!already.has(a.id)).map((a:any)=>[a.id,a]));
@@ -266,11 +267,11 @@ function budgetView(d:any,m:unknown,connected:boolean){
  const mi=monthIndex(selected);
  const rows=d.state.agreements.filter((a:any)=>a.active&&((mi-a.anchor)%a.cadence+a.cadence)%a.cadence===0).map((a:any)=>{
   const prior=a.samples.filter((r:any)=>monthIndex(r.date)<mi).slice(-3),actual=a.samples.find((r:any)=>monthIndex(r.date)===mi);
-  const expected=a.override??median(prior.length?prior.map((r:any)=>r.amount):a.samples.slice(-3).map((r:any)=>r.amount));
+  const expected=a.override??median(prior.length?prior.map((r:any)=>r.amount):actual?[actual.amount]:a.samples.slice(-3).map((r:any)=>r.amount));
   const uncertain=(a.uncertain||[]).includes(selected);
   return {id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected,actual:uncertain?null:actual?.amount??null,uncertain,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,override:a.override??null};
  });
- const suggestions=d.state.suggestions.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected:median(a.samples.slice(-3).map((x:any)=>x.amount)),count:a.samples.length,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1}));
+ const suggestions=d.state.suggestions.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected:median(a.samples.slice(-3).map((x:any)=>x.amount)),count:a.samples.length,transfer:!!a.transfer,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1}));
  const agreements=d.state.agreements.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,active:a.active,override:a.override??null}));
  return {month:selected,rows,suggestions,agreements,auto:d.auto,connected,lastSync:d.state.lastSync,coverage:d.state.coverage,skipped:d.state.skipped,unidentified:d.state.unidentified||0};
 }
@@ -297,13 +298,14 @@ async function budgetAction(u:string,input:any){
   else if(input.decision==="approve"){
    const name=typeof input.name==="string"?input.name.trim().slice(0,100):a.name;
    const kind=input.kind;
-   if(!name||!(a.kind==="income"?kind==="income":["expense","savings"].includes(kind)))throw new SafeError(400,"Ugyldig aftale.");
-   a.name=name;a.kind=kind;d.state.agreements.push(a);
+   if(!name||!(a.kind==="income"?kind==="income":a.transfer?kind==="savings":["expense","savings"].includes(kind)))throw new SafeError(400,"Ugyldig aftale.");
+   a.name=name;a.kind=kind;if([1,3,6,12].includes(input.cadence))a.cadence=input.cadence;d.state.agreements.push(a);
   }else throw new SafeError(400,"Ugyldig handling.");
   d.state.suggestions.splice(i,1);
  }else if(action==="budget_edit"){
   const a=d.state.agreements.find((a:any)=>a.id===input.id);if(!a)throw new SafeError(404,"Aftalen findes ikke.");
   if(typeof input.active==="boolean")a.active=input.active;
+  if([1,3,6,12].includes(input.cadence))a.cadence=input.cadence;
   if(typeof input.name==="string"&&input.name.trim())a.name=input.name.trim().slice(0,100);
   if(input.override===null)a.override=null;else if(typeof input.override==="number"&&Number.isFinite(input.override)&&input.override>0&&input.override<1e9)a.override=Math.round(input.override*100)/100;
  }else throw new SafeError(400,"Ukendt budgethandling.");
