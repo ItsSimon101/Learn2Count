@@ -776,6 +776,41 @@ function spendView(state:any,rows:any[],ledger:any,range:any){
  }
  return {rows:out.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)),accounts:[...accounts].map(([id,n])=>({id,name:"Konto "+n}))};
 }
+
+function budgetBalanceBridge(state,ledger,rows,view,b,range,bank,coverage){
+ if(!b||!bank?.enabled||bank.bookedTotal==null||!bank.fetchedAt)return null;
+ const fetch=state.lastFetch;
+ if(!fetch||fetch.requestedFrom>range.from||fetch.to!==range.to||!coverage.length||coverage.some(p=>p.checkedThrough!==range.to)||coverage.length!==monthIndex(range.to)-monthIndex(range.from)+1)return {ready:false,reason:"Saldo og posteringer dækker ikke sikkert samme periode."};
+ if(bank.accounts.some(a=>a.booked?.date!==range.to))return {ready:false,reason:"Bogført saldo har en anden dato end posteringerne."};
+ const cents=n=>Math.round(Number(n)*100),money=n=>n/100;
+ const unique=new Map(rows.filter(r=>r.date>=range.from&&r.date<=range.to).map(r=>[r.id,r]));
+ const internal=internalKeySet(state),fixed=new Map(),manual=new Map();
+ for(const a of state.agreements||[])for(const x of a.samples||[])if(!internal.has(x.key)||a.kind==="savings")fixed.set(x.key,a.kind);
+ for(const r of ledger.rows||[])if(r.confirmed&&r.fingerprint)manual.set(r.fingerprint,r.kind);
+ const consumed=new Map(view.rows.filter(r=>!r.excluded).map(r=>[r.id,r]));
+ const cash={income:0,expense:0,savings:0,spending:0,other:0,internal:0};
+ for(const r of unique.values()){
+  const n=-cents(r.amount),kind=fixed.get(r.id)||manual.get(r.id);
+  if(internal.has(r.id)||r.transfer||r.possibleInternal)cash.internal+=n;
+  else if(kind&&["income","expense","savings"].includes(kind))cash[kind]+=n;
+  else if(consumed.has(r.id))cash.spending+=n;
+  else cash.other+=n;
+ }
+ const spend=view.rows.filter(r=>!r.excluded&&!r.alreadyBudgeted).reduce((n,r)=>n+cents(r.amount),0);
+ const estimate=cents(b.income)-cents(b.expense)-cents(b.savings)-spend;
+ const movement=Object.values(cash).reduce((n,v)=>n+v,0);
+ const opening=cents(bank.bookedTotal)-movement;
+ const adjustments=[
+  {label:"Bogførte indtægter kontra budget",amount:money(cash.income-cents(b.income))},
+  {label:"Bogførte faste udgifter kontra budget",amount:money(cash.expense+cents(b.expense))},
+  {label:"Opsparing kontra samlet banksaldo",amount:money(cash.savings+cents(b.savings))},
+  {label:"Bogført forbrug kontra budgetfradrag",amount:money(cash.spending+spend)},
+  {label:"Andre bankbevægelser uden for budgettet",amount:money(cash.other)},
+  {label:"Netto af interne og usikre overførsler",amount:money(cash.internal)}
+ ];
+ return {ready:true,estimate:money(estimate),booked:bank.bookedTotal,difference:money(cents(bank.bookedTotal)-estimate),movement:money(movement),opening:money(opening),adjustments,provisional:true,incomplete:!!fetch.skipped||!!fetch.unidentified,from:range.from,to:range.to};
+}
+
 async function spendingAction(u:string,input:any){
  const d=await budgetRead(u),action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(action==="spend_enable"){
@@ -829,7 +864,10 @@ async function spendingAction(u:string,input:any){
    comparison={from:previousFrom,to:previousTo,total:Math.round(oldView.rows.filter((r:any)=>!r.excluded).reduce((n:number,r:any)=>n+r.amount,0)*100)/100};
   }
  }
- return {enabled:true,connected:!!conn.connected,...spendView(d.state,rows,ledger,range),comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected),allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+ const view=spendView(d.state,rows,ledger,range);
+ const bank=balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected);
+ const reconciliation=range.to===today&&(activePeriod||sameMonth)?budgetBalanceBridge(d.state,ledger,rows,view,b,range,bank,decoded):null;
+ return {enabled:true,connected:!!conn.connected,...view,reconciliation,comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
 async function budgetSync(u:string,months:number,automatic=false){
