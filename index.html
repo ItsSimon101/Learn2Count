@@ -207,6 +207,7 @@ async function budgetRequest(action,extra={}){
  finally{clearTimeout(timer);if(g===budgetGeneration){budgetBusy=false;cycleControls();$("budgetSync").disabled=false;$("budgetMonth").disabled=false;$("budgetSync").textContent="Synkronisér";try{renderBudget();renderFinanceSettings();}catch(e){$("budgetStatus").classList.add("error");$("budgetStatus").textContent="Budgettet blev hentet, men kunne ikke vises. Genindlæs siden.";}}}
 }
 $("financeSettingsContent").onclick=async e=>{const b=e.target.closest("button");if(!b||budgetBusy||!budgetData?.connected)return;const ds=b.dataset;let payload;const status=$("financeSettingsStatus");
+ if(ds.privateRestore!==undefined){if(!window.confirm("Gør køb og beløb synligt igen?"))return;status.textContent="Gemmer…";await budgetRequest("budget_reveal_purchase",{id:ds.privateRestore});status.textContent=$("budgetStatus").classList.contains("error")?budgetFeedback:"Købet er synligt igen.";spendData=null;return;}
  if(ds.loanEqualizationUndo!==undefined){if(!window.confirm("Fjern den manuelle regnskabsudligning? Bankposteringerne ændres ikke."))return;status.textContent="Gemmer…";await budgetRequest("budget_remove_loan_equalization",{id:ds.loanEqualizationUndo});status.textContent=$("budgetStatus").classList.contains("error")?budgetFeedback:"Udligningen er fjernet.";spendData=null;return;}
  if(ds.financingPeriod!==undefined){if(financingPreviousMonth===null)financingPreviousMonth=budgetData.month;const raw=$("financingMonth").value;if(!raw)return;financingOpen=true;status.textContent="Henter gemte posteringer…";await budgetRequest("budget_status",{month:raw.length===7?raw+"-01":raw});status.textContent=$("budgetStatus").classList.contains("error")?budgetFeedback:"Periode opdateret.";return;}
  if(ds.financingAdd!==undefined||ds.financingUndo!==undefined){const remove=ds.financingUndo!==undefined,id=remove?ds.financingUndo:ds.financingAdd;if(!window.confirm(remove?"Medregn posteringen igen?":"Udelad denne postering fra regnskabet? Bankafstemningen ændres ikke."))return;financingOpen=true;status.textContent="Gemmer…";await budgetRequest("budget_financing",{id,remove,month:budgetData.month});status.textContent=$("budgetStatus").classList.contains("error")?budgetFeedback:"Ændringen er gemt.";spendData=null;return;}
@@ -254,7 +255,8 @@ function financeSettingsHtml(d){
  return h;
 }
 let financingOpen=false,financingPreviousMonth=null;
-function renderFinanceSettings(){const el=$("financeSettingsContent");if(el){const old=el.querySelector("#financingSettings");if(old)financingOpen=old.open;el.innerHTML=financeSettingsHtml(budgetData)+(budgetData?financingHtml(budgetData,budgetBusy||!budgetData.connected?" disabled":""):"");}}
+function privatePurchasesHtml(d,disabled){const rows=d.privatePurchases||[];if(!rows.length)return "";return '<details class="agreement-detail" id="privatePurchasesSettings"><summary class="panel-summary">Skjulte køb ('+rows.length+')</summary><p class="muted">Vis køb igen her, også hvis de senere er flyttet til en betalingsaftale. Skjulning er kun visuel.</p>'+rows.map(r=>'<div class="evidence-row"><div><strong>Skjult køb</strong><span class="muted budget-small">'+safe(r.date?r.date.split("-").reverse().join("."):"Ældre postering")+'</span></div><strong>'+(r.amount===null?"••• kr.":purchaseMask(r))+'</strong><button data-private-restore="'+safe(r.id)+'"'+disabled+'>Vis igen</button></div>').join("")+'</details>';}
+function renderFinanceSettings(){const el=$("financeSettingsContent");if(el){const old=el.querySelector("#financingSettings"),priv=el.querySelector("#privatePurchasesSettings")?.open;if(old)financingOpen=old.open;const disabled=budgetBusy||!budgetData?.connected?" disabled":"";el.innerHTML=financeSettingsHtml(budgetData)+(budgetData?privatePurchasesHtml(budgetData,disabled)+financingHtml(budgetData,disabled):"");const next=el.querySelector("#privatePurchasesSettings");if(next&&priv)next.open=true;}}
 function financeInput(v,zero=false){const text=String(v).trim();return zero&&(!text||/^0(?:[,.]0{1,2})?$/.test(text))?0:toNumber(text);}
 function spendingGoalsHtml(d){
  const goals=d.categoryGoals||[];
@@ -405,7 +407,7 @@ async function spendRequest(action="spend_status",extra={}){
   spendData=result;
   if(result.period){spendFrom=result.period.from;spendTo=result.period.to;}else if(spendPeriod==="budget"&&!result.cycle?.ready){spendPeriod="month";spendBudgetMonth=null;const p=spendingDates("month");spendFrom=p.from;spendTo=p.to;}
   if(action==="spend_move"||action==="spend_privacy"){budgetData=null;}
-  if(action==="spend_privacy"){clearNetEditor();if(extra.hidden){spendSearch="";spendCategory="";}}
+  if(action==="spend_privacy"){clearNetEditor();renderBudget();renderFinanceSettings();if(extra.hidden){spendSearch="";spendCategory="";}}
   spendFeedback(action==="spend_move"?"Udgiften er flyttet til Budget.":action==="spend_category"?"Kategori gemt.":action==="spend_privacy"?(extra.hidden?"Købet er skjult.":"Købet er synligt igen."):action==="spend_sync"||action==="spend_enable"?"Forbrug opdateret.":"");
  }catch(e){if(active())spendFeedback(e.message||"Kunne ikke hente forbrug.",true);}
  finally{clearTimeout(timer);if(active()){spendBusy=false;$("spendSync").disabled=false;renderSpending();}}
