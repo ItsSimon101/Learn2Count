@@ -107,6 +107,8 @@ async function preview(u:string,m:unknown){
  const info=await eb("/sessions/"+session.session_id);
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
  const accounts=session.accounts.filter((a:any)=>uuid(a.uid));
+ const accountTokens=new Map();
+ for(const a of accounts){const meta=info.accounts_data?.find((x:any)=>x.uid===a.uid);for(const token of internalAccountTokens(meta?.account_id))accountTokens.set(token,a.uid);}
  if(!accounts.length||accounts.length>12)throw new SafeError(422,"Antal konti kan ikke håndteres i denne version.");
  const candidates=new Map<string,any>(),ambiguous=new Set<string>();let skipped=0,unidentifiedAccounts=0,requestCount=0;
  for(let i=0;i<accounts.length;i++){
@@ -201,6 +203,79 @@ function median(a:number[]){const s=[...a].sort((a,b)=>a-b);return s.length?Math
 function budgetInitial(){return {agreements:[],suggestions:[],ignored:[],lastSync:null,coverage:null,skipped:0};}
 async function budgetRead(u:string){const db=await rpc("l2c_budget_get",{p_owner:u});return {revision:db.revision,auto:db.auto,state:db.state?unseal(db.state):budgetInitial()};}
 async function budgetSave(u:string,d:any){if(!await rpc("l2c_budget_put",{p_owner:u,p_revision:d.revision,p_state:seal(d.state),p_auto:d.auto}))throw new SafeError(409,"Budgettet blev ændret samtidigt, eller banksamtykket er udløbet. Prøv igen.");}
+
+function internalAccountTokens(a){
+ const tokens=new Set();
+ const iban=typeof a?.iban==="string"?a.iban.replace(/\s+/g,"").toUpperCase():"";
+ if(/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)){
+  tokens.add(hash("internal-iban:"+iban));
+  // Danish IBAN contains the four-digit registration number and ten-digit account number.
+  if(/^DK\d{16}$/.test(iban))tokens.add(hash("internal-dk:"+iban.slice(4)));
+ }
+ const bban=typeof a?.bban==="string"?a.bban.replace(/[\s-]/g,""):"";
+ if(/^\d{14}$/.test(bban))tokens.add(hash("internal-dk:"+bban));
+ return [...tokens];
+}
+function transferClue(r){
+ return /\b(?:overførsel|overfoersel|overforsel|kontooverførsel|kontooverfoersel|internal transfer|credit transfer|own account|egne konti|egen konto|mellem konti|budgetkonto|betalingskonto|opsparingskonto|book transfer|account transfer|xfer|book)\b/i.test([r.description,r.bankText,r.name,r.transferCode].filter(Boolean).join(" "));
+}
+function detectInternal(rows){
+ const buckets=new Map(),edges=new Map();
+ const account=r=>r.accountId||r.account;
+ const signed=r=>Math.round(Number(r.amount)*100);
+ const day=r=>Math.round(Date.parse(r.date+"T00:00:00Z")/86400000);
+ for(const r of rows){
+  r.transfer=!!r.transfer||!!r.internalExact;
+  r.possibleInternal=!!r.possibleInternal&&!r.transfer;
+  if(!account(r)||!signed(r)||!Number.isFinite(day(r)))continue;
+  const k=Math.abs(signed(r));if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(r);
+ }
+ for(const list of buckets.values()){
+  const byDay=new Map();for(const r of list){const k=day(r);if(!byDay.has(k))byDay.set(k,[]);byDay.get(k).push(r);}
+  for(const r of list){
+   if(r.transfer||r.externalExact)continue;
+   const candidates=[];
+   for(let delta=-3;delta<=3;delta++)for(const p of byDay.get(day(r)+delta)||[]){
+    if(p===r||p.transfer||p.externalExact||account(p)===account(r)||signed(p)!==-signed(r))continue;
+    if(delta===0||transferClue(r)||transferClue(p))candidates.push(p);
+   }
+   edges.set(r,candidates);
+  }
+ }
+ for(const [r,ps] of edges){
+  if(ps.length===1&&edges.get(ps[0])?.length===1&&edges.get(ps[0])[0]===r){r.transfer=true;ps[0].transfer=true;r.possibleInternal=false;ps[0].possibleInternal=false;}
+  else if(ps.length&&transferClue(r))r.possibleInternal=true;
+ }
+ // Both sides of an ambiguous transfer must be kept out of automatic income matching.
+ for(const [r,ps] of edges)if(r.possibleInternal)for(const p of ps)if(!p.transfer)p.possibleInternal=true;
+ return rows;
+}
+function internalKeySet(state){return new Set(state.internalTransferKeys||[]);}
+function rememberInternal(state,rows){
+ const keys=internalKeySet(state);
+ for(const r of rows){const key=r.id||r.key;if(!key)continue;
+  if(r.transfer||r.possibleInternal)keys.add(key);
+  else if(r.externalExact)keys.delete(key);
+ }
+ // Store only opaque transaction fingerprints, not account numbers.
+ state.internalTransferKeys=[...keys];
+ return keys;
+}
+function internalClean(state,ledger){
+ const keys=internalKeySet(state);
+ if(!keys.size)return {state,ledger};
+ const agreements=(state.agreements||[]).map(a=>a.kind==="savings"?a:{...a,samples:(a.samples||[]).filter(r=>!keys.has(r.key))});
+ const suggestions=(state.suggestions||[]).filter(a=>a.kind==="savings"||!(a.samples||[]).some(r=>keys.has(r.key)));
+ // Keep explicitly entered manual items; imported internal transfers are not fresh income or expenses.
+ const rows=(ledger.rows||[]).filter(r=>r.kind==="savings"||!r.fingerprint||!keys.has(r.fingerprint));
+ return {state:{...state,agreements,suggestions},ledger:{...ledger,rows}};
+}
+async function refreshStoredInternal(u,state){
+ if(!state.spendingEnabled)return;
+ const rows=await netArchive(u,state);
+ rememberInternal(state,detectInternal(rows));
+}
+
 async function collectBudget(u:string,months:number){
  const session=await liveSession(u),info=await eb("/sessions/"+session.session_id);
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
@@ -222,7 +297,13 @@ async function collectBudget(u:string,months:number){
     const raw=Array.isArray(t.remittance_information)?t.remittance_information.filter((v:any)=>typeof v==="string").join("\n"):"";
     const party=t.credit_debit_indicator==="DBIT"?t.creditor?.name:t.debtor?.name;
     const bankText=raw|| (typeof party==="string"?party:"");
-    const x={...r,ident,accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
+    const cp=t.credit_debit_indicator==="DBIT"?t.creditor_account:t.debtor_account;
+    const tokens=internalAccountTokens(cp),matched=tokens.map(k=>accountTokens.get(k)).filter(Boolean);
+    const internalExact=matched.some(uid=>uid!==a.uid);
+    // Only a full counterparty account identifier outside a fully identified linked set can establish external status.
+    const allIdentified=accounts.every(z=>[...accountTokens.values()].includes(z.uid));
+    const externalExact=!!tokens.length&&allIdentified&&!matched.length;
+    const x={...r,ident,internalExact,externalExact,transferCode:budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" ")),accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
     if(old&&(old.date!==r.date||old.amount!==r.amount||old.name!==r.name))ambiguous.add(r.key);
     else if(!old)records.set(r.key,x);
     if(records.size>16000)throw new SafeError(422,"Historikken er for omfattende til én hentning.");
@@ -232,9 +313,7 @@ async function collectBudget(u:string,months:number){
   }while(continuation);
  }
  for(const k of ambiguous)records.delete(k);
- const all=[...records.values()],pairs=new Map<string,any[]>();
- for(const x of all){const k=x.date+"|"+Math.round(Math.abs(x.amount)*100);const a=pairs.get(k)||[];a.push(x);pairs.set(k,a);}
- for(const x of all){const a=pairs.get(x.date+"|"+Math.round(Math.abs(x.amount)*100))||[];x.transfer=a.filter(y=>y.account!==x.account&&y.amount===-x.amount).length===1&&a.filter(y=>y.amount===x.amount).length===1;}
+ const all=detectInternal([...records.values()]);
  if(unidentified===accounts.length)throw new SafeError(422,"Ingen konti har sikker kontoidentifikation.");
  const dates=all.map(x=>x.date).sort();
  return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified};
@@ -279,6 +358,7 @@ function mergeBudget(state:any,result:any){
  const suggestions=[];
  for(const [id,rs] of by){
   if(already.has(id)||rs.some(r=>r.transfer)&&rs.some(r=>r.amount>0))continue;
+  if(rs.some(r=>r.transfer)&&rs.some(r=>r.amount>0))continue;
   const cadence=cadenceFor(rs,rs.some(r=>r.ident.direct),rs.some(r=>r.ident.card),rs.some(r=>r.ident.knownMonthly));
   if(!cadence)continue;
   const sorted=rs.sort((a,b)=>a.date.localeCompare(b.date)),last=sorted[sorted.length-1];
@@ -371,6 +451,7 @@ async function cycleReceipts(u,ledger,info){
  return dates;
 }
 function cycleResult(state,ledger,m,today,receiptDates=new Map()){
+ const filtered=internalClean(state,ledger);state=filtered.state;ledger=filtered.ledger;
  const info=cycleInfo(state,today),selected=cycleSelect(info,m,today),claimed=netKeys(state);
  const clean={...state,agreements:(state.agreements||[]).map(a=>a.method==="net"?a:{...a,samples:(a.samples||[]).filter(r=>!claimed.has(r.key))})};
  const p=cycleProject(clean,ledger,info,receiptDates),n=netProjection(p.state,p.ledger,info,today);
@@ -452,8 +533,10 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string,current
  return {rows:bankRows,history,manual:selectedManual,projection:{income:projections.income/100,expense:projections.expense/100,savings:projections.savings/100},matchedCount:matched.size,possibleDuplicates:collisions.size};
 }
 async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
- const today=budgetToday(),info=cycleInfo(d.state,today),selected=cycleSelect(info,m,today);
- const view=budgetView(d,selected,connected);
+ await refreshStoredInternal(u,d.state);
+ const filtered=internalClean(d.state,{rows:[]}),clean={...d,state:filtered.state};
+ const today=budgetToday(),info=cycleInfo(clean.state,today),selected=cycleSelect(info,m,today);
+ const view=budgetView(clean,selected,connected);
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
  return {...view,...cycleResult(d.state,ledger,selected,today,await cycleReceipts(u,ledger,info))};
 }
@@ -478,7 +561,7 @@ function spendMerchant(r:any){
  return {merchant:name.slice(0,150),merchantId:hash("merchant:"+ (p||cleaned||t)),category:generic};
 }
 function spendRecord(r:any){
- const m=spendMerchant(r);return {id:r.key,date:r.date,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,description:(r.bankText||r.name||"").slice(0,500),transfer:!!r.transfer,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
+ const m=spendMerchant(r);return {id:r.key,date:r.date,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,description:(r.bankText||r.name||"").slice(0,500),transfer:!!r.transfer,possibleInternal:!!r.possibleInternal,externalExact:!!r.externalExact,internalExact:!!r.internalExact,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
 }
 async function cacheSpending(u:string,d:any,result:any){
  const from=result.requestedFrom,to=monthAt(monthIndex(result.to));
@@ -499,7 +582,7 @@ function spendRange(input:any){
 }
 
 function netGroupKey(r){return r.accountId&&r.merchantId?r.accountId+":"+r.merchantId:null;}
-function netEligible(r){return !!netGroupKey(r)&&!r.transfer&&!r.refund&&Number.isFinite(r.amount)&&r.amount!==0;}
+function netEligible(r){return !!netGroupKey(r)&&!r.transfer&&!r.possibleInternal&&!r.refund&&Number.isFinite(r.amount)&&r.amount!==0;}
 function netMatches(a,r){return netEligible(r)&&a.netGroups?.includes(netGroupKey(r));}
 function netSample(r){return {key:r.id,date:r.date,amount:Math.round(-r.amount*100)/100,bankText:r.description||r.merchant,textSource:"text",textTruncated:false};}
 function netKeys(state){return new Set((state.agreements||[]).filter(a=>a.method==="net").flatMap(a=>(a.samples||[]).map(r=>r.key)));}
@@ -510,7 +593,7 @@ function netRefresh(state,records){
   const samples=new Map((a.samples||[]).map(r=>[r.key,r]));
   if(a.active)for(const r of records){
    if(netMatches(a,r))samples.set(r.id,netSample(r));
-   else if(r.transfer&&samples.has(r.id))samples.delete(r.id);
+   else if((r.transfer||r.possibleInternal)&&samples.has(r.id))samples.delete(r.id);
   }
   a.samples=[...samples.values()].sort((x,y)=>x.date.localeCompare(y.date));
   for(const x of a.samples)claimed.add(x.key);
@@ -530,9 +613,9 @@ async function netArchive(u,state){
  return [...rows.values()];
 }
 function netCandidates(rows,state,query=""){
- const groups=new Map(),q=String(query||"").trim().toLocaleLowerCase("da-DK").slice(0,100);
+ const groups=new Map(),blocked=internalKeySet(state),q=String(query||"").trim().toLocaleLowerCase("da-DK").slice(0,100);
  for(const r of rows){
-  if(!netEligible(r))continue;
+  if(!netEligible(r)||blocked.has(r.id))continue;
   const key=netGroupKey(r);
   let g=groups.get(key);
   if(!g){g={key,name:r.merchant,account:r.account,income:0,outgoing:0,count:0,examples:[],matched:false};groups.set(key,g);}
@@ -555,7 +638,7 @@ function makeNetAgreement(state,records,input,today){
  if(groups.some(k=>!valid.has(k)&&!existing?.netGroups?.includes(k)))throw new SafeError(400,"En valgt modpart findes ikke i gemt historik.");
  if((state.agreements||[]).some(a=>a.id!==existing?.id&&a.method==="net"&&a.netGroups?.some(k=>groups.includes(k))))throw new SafeError(409,"En valgt modpart tilhører allerede en anden nettoindtægt.");
  const a={id:existing?.id||"net-"+crypto.randomUUID(),name,kind:"income",method:"net",netGroups:groups,active:true,cadence:1,anchor:monthIndex(today),samples:[],uncertain:[],override:null,transfer:false};
- const matching=records.filter(r=>netMatches(a,r)),keys=new Set(matching.map(r=>r.id));
+ const blocked=internalKeySet(state),matching=records.filter(r=>netMatches(a,r)&&!blocked.has(r.id)),keys=new Set(matching.map(r=>r.id));
  if(!matching.some(r=>r.amount<0)&&!existing?.samples?.some(r=>r.amount>0))throw new SafeError(400,"Vælg mindst én modpart med en indbetaling.");
  // Conversion must preserve old confirmed evidence. Do not silently drop it.
  if(existing&&existing.method!=="net"&&(existing.samples||[]).some(r=>!keys.has(r.key)))throw new SafeError(409,"Den valgte indtægt har betalinger uden for de valgte modparter. Vælg de relevante modparter eller opret en ny indtægt.");
@@ -586,6 +669,7 @@ function netProjection(state,ledger,info,today){
 }
 
 function spendView(state:any,rows:any[],ledger:any,range:any){
+ const internal=internalKeySet(state);
  const fixed=new Set((state.agreements||[]).flatMap((a:any)=>(a.samples||[]).map((r:any)=>r.key)));
  const receipts=new Set((ledger.rows||[]).filter((r:any)=>r.confirmed&&r.fingerprint).map((r:any)=>r.fingerprint));
  const rules=state.spendRules||{},overrides=state.spendOverrides||{};
@@ -595,7 +679,7 @@ function spendView(state:any,rows:any[],ledger:any,range:any){
   if(seen.has(r.id)||r.date<range.from||r.date>range.to)continue;seen.add(r.id);accounts.set(r.accountId,r.account);
   if(fixed.has(r.id))continue;
   const cat=overrides[r.id]||rules[r.merchantId]||r.category;
-  const excluded=cat==="Ikke forbrug"||r.transfer&&!overrides[r.id];
+  const excluded=cat==="Ikke forbrug"||r.transfer||r.possibleInternal||internal.has(r.id);
   if(r.amount<0&&!(r.refund&&merchantPurchases.has(r.merchantId)))continue;
   out.push({...r,category:cat,excluded,alreadyBudgeted:receipts.has(r.id)});
  }
@@ -615,12 +699,13 @@ async function spendingAction(u:string,input:any){
   return {enabled:false,connected:!!conn.connected};
  }
  if(!d.state.spendingEnabled)return {enabled:false,connected:!!conn.connected,cycle:cycleInfo(d.state,budgetToday())};
- const today=budgetToday(),info=cycleInfo(d.state,today);
+ await refreshStoredInternal(u,d.state);
+ const today=budgetToday(),info=cycleInfo(internalClean(d.state,{rows:[]}).state,today);
  const activePeriod=input.budgetPeriod===true&&info.ready?info.periods.find(x=>x.month===cycleSelect(info,input.budgetMonth,today)):null;
  const range=activePeriod?{from:activePeriod.from,to:activePeriod.to}:spendRange(input);
  const cache=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(range.from)),p_to:monthAt(monthIndex(range.to))});
  const decoded=(cache||[]).map((p:any)=>({...unseal(p.state),month:p.month,updated:p.updated}));
- const rows=decoded.flatMap((p:any)=>p.rows||[]);
+ const rows=detectInternal(decoded.flatMap((p:any)=>p.rows||[]));rememberInternal(d.state,rows);
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
  if(action==="spend_category"){
   const r=rows.find((x:any)=>x.id===input.id);
@@ -663,8 +748,9 @@ async function budgetSync(u:string,months:number,automatic=false){
  const hadText=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText).map((r:any)=>r.key)));
  const result=await collectBudget(u,months);
  if(!result.all.length)throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");
+ const internal=rememberInternal(d.state,result.all);
  const claimed=netRefresh(d.state,result.all.map(spendRecord));
- d.state=mergeBudget(d.state,{...result,all:result.all.filter(r=>!claimed.has(r.key))});
+ d.state=mergeBudget(d.state,{...result,all:result.all.filter(r=>!claimed.has(r.key)&&!r.possibleInternal&&(!internal.has(r.key)||r.amount<0&&r.transfer))});
  // Coverage must reflect the complete fetch, not the filtered agreement analysis.
  d.state.lastFetch.count=result.all.length;
  const refreshed=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText&&!hadText.has(r.key)).map((r:any)=>r.key)));
@@ -682,10 +768,11 @@ async function budgetAction(u:string,input:any){
  }
  const d=await budgetRead(u);
  if(action==="budget_status")return await unifiedView(u,d,input.month,!!conn.connected);
- if(action==="budget_net_candidates")return {groups:netCandidates(await netArchive(u,d.state),d.state,input.query),enabled:!!d.state.spendingEnabled};
+ if(action==="budget_net_candidates"){const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);return {groups:netCandidates(rows,d.state,input.query),enabled:!!d.state.spendingEnabled};}
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
  if(action==="budget_net_save"){
-  const a=makeNetAgreement(d.state,await netArchive(u,d.state),input,budgetToday());
+  const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);
+  const a=makeNetAgreement(d.state,rows,input,budgetToday());
   d.state.agreements=d.state.agreements.filter(x=>x.id!==a.id);d.state.agreements.push(a);
   const keys=netKeys(d.state);d.state.suggestions=d.state.suggestions.filter(x=>!x.samples.some(r=>keys.has(r.key)));
  }
