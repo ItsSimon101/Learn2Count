@@ -234,7 +234,7 @@ function spendRange(){if(!spendFrom||!spendTo){const p=spendingDates();spendFrom
 function spendFeedback(msg,error=false){$("spendStatus").textContent=msg;$("spendStatus").classList.toggle("error",error);}
 async function spendRequest(action="spend_status",extra={}){
  if(!user||spendBusy||budgetBusy)return;
- const uid=user.id,g=++spendGeneration;spendBusy=true;$("spendSync").disabled=true;
+ const uid=user.id,g=++spendGeneration;spendBusy=true;if(action==="spend_status")$("spendContent").textContent="Henter forbrug…";$("spendSync").disabled=true;
  spendFeedback(action==="spend_sync"?"Henter bankhistorik…":action==="spend_enable"?"Aktiverer forbrug og henter historik…":action==="spend_move"?"Flytter udgift…":action==="spend_category"?"Gemmer kategori…":"Henter forbrug…");
  let timer;const active=()=>user?.id===uid&&g===spendGeneration;
  try{
@@ -249,7 +249,7 @@ async function spendRequest(action="spend_status",extra={}){
   if(result.period){spendFrom=result.period.from;spendTo=result.period.to;}else if(spendPeriod==="budget"&&!result.cycle?.ready){spendPeriod="month";spendBudgetMonth=null;const p=spendingDates("month");spendFrom=p.from;spendTo=p.to;}
   if(action==="spend_move"){budgetData=null;}
   spendFeedback(action==="spend_move"?"Udgiften er flyttet til Budget.":action==="spend_category"?"Kategori gemt.":action==="spend_sync"||action==="spend_enable"?"Forbrug opdateret.":"");
- }catch(e){if(active())spendFeedback(e.message||"Kunne ikke hente forbrug.",true);}
+ }catch(e){if(active()){spendData=null;spendFeedback(e.message||"Kunne ikke hente forbrug.",true);}}
  finally{clearTimeout(timer);if(active()){spendBusy=false;$("spendSync").disabled=false;renderSpending();}}
 }
 function openSpending(){if(!spendData&&budgetData?.cycle?.ready){spendPeriod="budget";spendBudgetMonth=null;}spendRange();spendRequest();}
@@ -315,7 +315,7 @@ function renderSpendList(){const el=$("spendList");if(!el||!spendData)return;con
  el.innerHTML=h;
 }
 $("spendSync").onclick=()=>spendRequest("spend_sync",{months:3});
-$("spendContent").onclick=e=>{const b=e.target.closest("button");if(!b||spendBusy)return;const ds=b.dataset;
+$("spendContent").onclick=e=>{const b=e.target.closest("button");if(!b||spendBusy||budgetBusy)return;const ds=b.dataset;
  if(ds.balanceSettings!==undefined){setPage("settings");return;}
  if(ds.spendRetry!==undefined)return spendRequest();
  if(ds.spendEnable!==undefined)return spendRequest("spend_enable");
@@ -325,7 +325,7 @@ $("spendContent").onclick=e=>{const b=e.target.closest("button");if(!b||spendBus
  if(ds.spendMove!==undefined){const r=b.closest("[data-spend-id]");if(r)return spendRequest("spend_move",{id:r.dataset.spendId});}
  if(ds.spendSave!==undefined){const r=b.closest("[data-spend-id]");if(r)return spendRequest("spend_category",{id:r.dataset.spendId,category:r.querySelector("[data-spend-cat]").value,scope:r.querySelector("[data-spend-scope]").value});}
 };
-$("spendContent").onchange=e=>{if(spendBusy)return;const id=e.target.id,v=e.target.value;if(id==="spendBudgetMonth"){spendBudgetMonth=v||null;return spendRequest();}if(id==="spendPeriod"){spendPeriod=v;if(v==="budget"){spendBudgetMonth=null;return spendRequest();}if(v!=="custom"){const p=spendingDates(v);spendFrom=p.from;spendTo=p.to;spendRequest();}return;}if(id==="spendGroup")spendGroup=v;else if(id==="spendSort")spendSort=v;else if(id==="spendAccount")spendAccount=v;else if(id==="spendCategory")spendCategory=v;else if(id==="spendExcluded")spendExcluded=e.target.checked;else return;renderSpendList();};
+$("spendContent").onchange=e=>{if(spendBusy||budgetBusy){renderSpending();return;}const id=e.target.id,v=e.target.value;if(id==="spendBudgetMonth"){spendBudgetMonth=v||null;return spendRequest();}if(id==="spendPeriod"){spendPeriod=v;if(v==="budget"){spendBudgetMonth=null;return spendRequest();}if(v!=="custom"){const p=spendingDates(v);spendFrom=p.from;spendTo=p.to;spendRequest();}return;}if(id==="spendGroup")spendGroup=v;else if(id==="spendSort")spendSort=v;else if(id==="spendAccount")spendAccount=v;else if(id==="spendCategory")spendCategory=v;else if(id==="spendExcluded")spendExcluded=e.target.checked;else return;renderSpendList();};
 $("spendContent").oninput=e=>{if(e.target.id==="spendSearch"){spendSearch=e.target.value;renderSpendList();}};
 
 async function signOut(){if(!db||busy||importBusy||budgetBusy||spendBusy)return;if(user&&pendingOps(user.id).length&&!window.confirm("Ændringer er gemt lokalt, men endnu ikke synkroniseret. Log ud alligevel?"))return;try{checked(await db.auth.signOut());await setSession(null);}catch(e){status("Kunne ikke logge ud: "+e.message,true);}}

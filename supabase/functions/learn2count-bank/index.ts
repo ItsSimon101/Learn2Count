@@ -674,20 +674,35 @@ function spendMerchant(r:any){
 function spendRecord(r:any){
  const m=spendMerchant(r);return {id:r.key,date:r.date,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,transferVersion:3,transferCode:r.transferCode,description:(r.bankText||r.name||"").slice(0,500),transfer:!!r.transfer,possibleInternal:!!r.possibleInternal,externalExact:!!r.externalExact,internalExact:!!r.internalExact,targetAccountId:r.targetAccountId||null,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
 }
-async function cacheSpending(u:string,d:any,result:any){
- const from=result.requestedFrom,to=monthAt(monthIndex(result.to));
- const previous=await rpc("l2c_spending_get",{p_owner:u,p_from:from,p_to:to});
- const months=new Map<string,any>();
- for(const p of previous||[]){const old=unseal(p.state);months.set(p.month,{...old,rows:new Map((old.rows||[]).map((r:any)=>[r.id,r]))});}
+async function saveSyncedBudget(u:string,d:any,result:any){
+ if(!d.state.spendingEnabled){await budgetSave(u,d);return;}
+ const from=monthAt(monthIndex(result.requestedFrom)),to=monthAt(monthIndex(result.to));
+ const destination=new Map(result.all.map(r=>[r.key,monthAt(monthIndex(r.date))]));
+ const months=new Map();
+ // Older archive blocks can contain a fetched receipt under its previous booking date.
+ const previous=await rpc("l2c_spending_get",{p_owner:u,p_from:"0001-01-01",p_to:"9999-12-01"});
+ for(const p of previous){
+  const block=unseal(p.state),rows=new Map();
+  let corrected=false;
+  for(const row of block.rows||[]){
+   if(destination.has(row.id)&&destination.get(row.id)!==p.month){corrected=true;continue;}
+   rows.set(row.id,row);
+  }
+  if(corrected||(p.month>=from&&p.month<=to))months.set(p.month,{...block,rows});
+ }
  for(let i=monthIndex(from);i<=monthIndex(to);i++){
   const month=monthAt(i);
-  if(!months.has(month))months.set(month,{rows:new Map(),from:null,to:null});
+  if(!months.has(month))months.set(month,{rows:new Map()});
+  Object.assign(months.get(month),{checkedThrough:result.to,skipped:result.skipped,unidentified:result.unidentified});
  }
- // Preserve prior observed entries if a bank returns only a shorter lookback.
- for(const r of result.all){const m=monthAt(monthIndex(r.date));
-  const b=months.get(m);b.rows.set(r.key,spendRecord(r));b.from=b.from&&b.from<r.date?b.from:r.date;b.to=b.to&&b.to>r.date?b.to:r.date;}
- const batch=[...months].map(([month,b])=>({month,state:seal({rows:[...b.rows.values()],from:b.from,to:b.to,checkedThrough:result.to,skipped:result.skipped,unidentified:result.unidentified})}));
- if(batch.length&&!await rpc("l2c_spending_put",{p_owner:u,p_revision:d.revision+1,p_months:batch}))throw new SafeError(409,"Budgettet er opdateret, men forbrug blev ikke gemt. Synkronisér igen.");
+ for(const r of result.all)months.get(destination.get(r.key)).rows.set(r.key,spendRecord(r));
+ const batch=[];
+ for(const [month,block] of months){
+  const rows=[...block.rows.values()],dates=rows.map(r=>r.date).sort();
+  batch.push({month,state:seal({...block,rows,from:dates[0]||null,to:dates.at(-1)||null})});
+ }
+ const saved=await rpc("l2c_sync_put",{p_owner:u,p_revision:d.revision,p_state:seal(d.state),p_auto:d.auto,p_months:batch});
+ if(!saved)throw new SafeError(409,"Ændringerne kunne ikke gemmes samlet. Synkronisér igen.");
 }
 function spendRange(input:any){
  const today=budgetToday(),valid=(s:any)=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;
@@ -813,14 +828,17 @@ function cashInputs(state,rows,range,bank,coverage){
  const movement=tx.reduce((n,r)=>n-Math.round(r.amount*100),0);
  return {movement,tx,complete:!fetch.skipped&&!fetch.unidentified,accounts:[...ids].sort().join("|")};
 }
+function baselineMatches(base,tx){
+  const current=new Map(tx.map(r=>[r.id,r]));
+  return Array.isArray(base.entries)&&base.entries.every(r=>{const x=current.get(r.id);return x&&x.date===r.date&&Math.round(x.amount*100)===r.amount;});
+}
 function cashBudget(state,rows,range,bank,coverage,combined,b,view){
  const data=cashInputs(state,rows,range,bank,coverage);
  if(!data)return {ready:false,reason:"Saldo og posteringer dækker ikke sikkert samme periode."};
  const {movement,tx,complete,accounts}=data,booked=Math.round(bank.bookedTotal*100),base=state.cashBaseline,snap=state.bankBalances;
  let opening=booked-movement,independent=false,reason="Startsaldo er beregnet fra første kendte banksaldo.";
  if(complete&&base&&base.sessionTag===snap?.sessionTag&&base.accounts===accounts&&base.from===range.from&&base.through<=range.to&&base.complete){
-  const current=new Map(tx.map(r=>[r.id,r]));
-  const valid=Array.isArray(base.entries)&&base.entries.every(r=>{const x=current.get(r.id);return x&&x.date===r.date&&Math.round(x.amount*100)===r.amount;});
+  const valid=baselineMatches(base,tx);
   if(valid){
    opening=base.opening;independent=base.fetchedAt!==bank.fetchedAt;
    reason=independent?"Beregnet fra tidligere banksaldo og efterfølgende bogførte bevægelser.":"Første kontrolsaldo er gemt; næste synkronisering giver en uafhængig kontrol.";
@@ -831,18 +849,19 @@ function cashBudget(state,rows,range,bank,coverage,combined,b,view){
  for(const a of combined.rows||[])if(a.actual===null&&a.method!=="net"&&["income","expense","savings"].includes(a.kind))pending[a.kind]+=Math.round(a.expected*100);
  for(const r of combined.manual||[])if(!r.matched&&!r.confirmed&&["income","expense","savings"].includes(r.kind))pending[r.kind]+=Math.round(r.amount*100);
  const forecast=actual+pending.income-pending.expense-pending.savings;
- return {ready:complete,actual:actual/100,booked:booked/100,opening:opening/100,movement:movement/100,difference:difference/100,independent,reason,pending:{income:pending.income/100,expense:pending.expense/100,savings:pending.savings/100},forecast:forecast/100,from:range.from,to:range.to};
+ return {ready:complete,actual:actual/100,booked:booked/100,opening:opening/100,movement:movement/100,difference:independent?difference/100:null,independent,reason,pending:{income:pending.income/100,expense:pending.expense/100,savings:pending.savings/100},forecast:forecast/100,from:range.from,to:range.to};
 }
 async function seedCashBaseline(u,state){
  if(!state.spendingEnabled||!state.bankBalances?.fetchedAt||!state.lastFetch?.to)return;
  const date=state.lastFetch.to,info=cycleInfo(internalClean(state,{rows:[]}).state,date);
  const range={from:info.ready?info.periods.at(-1).from:monthAt(monthIndex(date)),to:date};
  const snap=state.bankBalances,bank=balanceSummary(state,{allowed:true,tag:snap.sessionTag},true);
- if(state.cashBaseline?.from===range.from&&state.cashBaseline?.sessionTag===snap.sessionTag&&state.cashBaseline?.complete)return;
+ const base=state.cashBaseline;
  const blocks=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(range.from)),p_to:monthAt(monthIndex(range.to))});
  const decoded=(blocks||[]).map(p=>({...unseal(p.state),month:p.month}));
  const data=cashInputs(state,decoded.flatMap(p=>p.rows||[]),range,bank,decoded);
  if(!data?.complete||data.tx.length>5000)return;
+ if(base?.complete&&base.from===range.from&&base.sessionTag===snap.sessionTag&&base.accounts===data.accounts&&baselineMatches(base,data.tx))return;
  state.cashBaseline={from:range.from,through:range.to,sessionTag:snap.sessionTag,accounts:data.accounts,complete:true,fetchedAt:snap.fetchedAt,opening:Math.round(bank.bookedTotal*100)-data.movement,entries:data.tx.map(r=>({id:r.id,date:r.date,amount:Math.round(r.amount*100)}))};
 }
 
@@ -880,6 +899,14 @@ function budgetBalanceBridge(state,ledger,rows,view,b,range,bank,coverage){
  return {ready:true,estimate:money(estimate),booked:bank.bookedTotal,difference:money(cents(bank.bookedTotal)-estimate),movement:money(movement),opening:money(opening),adjustments,provisional:true,incomplete:!!fetch.skipped||!!fetch.unidentified,from:range.from,to:range.to};
 }
 
+function coversSpendingRange(blocks,from,to){
+ const byMonth=new Map(blocks.map(b=>[b.month,b]));
+ for(let i=monthIndex(from);i<=monthIndex(to);i++){
+  const b=byMonth.get(monthAt(i)),end=i===monthIndex(to)?to:cycleDay(monthAt(i+1),-1);
+  if(!b||!b.checkedThrough||b.checkedThrough<end||b.skipped||b.unidentified)return false;
+ }
+ return true;
+}
 async function spendingAction(u:string,input:any){
  const d=await budgetRead(u),action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(action==="spend_enable"){
@@ -940,7 +967,7 @@ async function spendingAction(u:string,input:any){
   }
   const old=previousFrom?await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(previousFrom)),p_to:monthAt(monthIndex(previousTo))}):[];
   const oldDecoded=(old||[]).map((p:any)=>({...unseal(p.state),month:p.month}));
-  if(previousFrom&&oldDecoded.length===monthIndex(previousTo)-monthIndex(previousFrom)+1){
+  if(previousFrom&&coversSpendingRange(oldDecoded,previousFrom,previousTo)&&coversSpendingRange(decoded,range.from,range.to)){
    const oldView=spendView(d.state,detectInternal(oldDecoded.flatMap((p:any)=>p.rows||[])),ledger,{from:previousFrom,to:previousTo});
    comparison={from:previousFrom,to:previousTo,total:Math.round(oldView.rows.filter((r:any)=>!r.excluded).reduce((n:number,r:any)=>n+r.amount,0)*100)/100};
   }
@@ -964,8 +991,7 @@ async function budgetSync(u:string,months:number,automatic=false){
   d.state.lastSync=new Date().toISOString();
   d.state.lastFetch={count:0,from:null,to:result.to,requestedFrom:result.requestedFrom,skipped:result.skipped,unidentified:result.unidentified};
   updateBalances(d.state,result);
-  await budgetSave(u,d);
-  if(d.state.spendingEnabled)await cacheSpending(u,d,result);
+  await saveSyncedBudget(u,d,result);
   return d;
  }
  await refreshStoredInternal(u,d.state);
@@ -980,8 +1006,7 @@ async function budgetSync(u:string,months:number,automatic=false){
  const refreshed=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText&&!hadText.has(r.key)).map((r:any)=>r.key)));
  d.state.lastFetch.newSuggestions=d.state.suggestions.filter((a:any)=>!before.has(a.id)).length;
  d.state.lastFetch.newDescriptions=refreshed.size;
- await budgetSave(u,d);
- if(d.state.spendingEnabled)await cacheSpending(u,d,result);
+ await saveSyncedBudget(u,d,result);
  return d;
 }
 async function budgetAction(u:string,input:any){
