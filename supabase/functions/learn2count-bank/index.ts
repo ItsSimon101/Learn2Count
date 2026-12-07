@@ -964,7 +964,9 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const privateRows=new Map(archive.rows.filter(r=>privatePurchaseMask(d.state,r.id)!==null).map(r=>[r.id,r]));
  const privatePurchases=Object.keys(d.state.privatePurchases||{}).filter(id=>privatePurchaseMask(d.state,id)!==null&&(!scope.excludedCount||privateRows.has(id))).map(id=>{const r=privateRows.get(id);return {id,date:r?.date||null,amount:r?.amount??null,privateMask:privatePurchaseMask(d.state,id)};}).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
  const displayRows=archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)!==null?false:true);
- return {...view,...result,bankHistory,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ const insights=financeInsights(bankHistory.periods,monthAt,monthIndex,cycleDay,minor);
+ const paymentTrends=paymentChanges({...d.state,insightMovedKeys:[...moved]},info,today,monthAt,monthIndex,minor,privatePurchaseMask);
+ return {...view,...result,bankHistory,insights,paymentTrends,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -1318,9 +1320,10 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
  for(const r of ledger.rows||[])if(r.confirmed&&r.fingerprint&&!keys.has(r.fingerprint))manual.set(r.fingerprint,r.kind);
  const moved=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fromSpending&&r.fingerprint).map(r=>r.fingerprint));
  const kindOf=r=>moved.has(r.id)?manual.get(r.id):fixed.get(r.id)||manual.get(r.id);
+ const recurringManual=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.recurring&&r.kind==="expense"&&r.fingerprint&&!r.fromSpending).map(r=>r.fingerprint));
  const category=r=>(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
  const linked=analysis?.links||new Map();
- const rowsByPeriod=new Map(periods.map(p=>[p.month,{...p,income:0,expense:0,savings:0,spending:0,otherCredits:0,otherDebits:0,rawMovement:0,internalMovement:0,financingMovement:0,refundTiming:0,count:0}]));
+ const rowsByPeriod=new Map(periods.map(p=>[p.month,{...p,income:0,expense:0,fixedExpense:0,savings:0,spending:0,otherCredits:0,otherDebits:0,rawMovement:0,internalMovement:0,financingMovement:0,refundTiming:0,count:0}]));
  const periodOf=date=>periods.find(p=>date>=p.from&&date<=p.to);
  const target=date=>{const p=periodOf(date);return p?rowsByPeriod.get(p.month):null;};
  const add=(p,k,n)=>{if(p)p[k]+=n;};
@@ -1347,7 +1350,7 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
    continue;
   }
   if(kind==="income"){p.income+=n;continue;}
-  if(kind==="expense"){p.expense-=n;continue;}
+  if(kind==="expense"){p.expense-=n;if(!moved.has(r.id)&&(fixed.get(r.id)==="expense"||recurringManual.has(r.id)))p.fixedExpense-=n;continue;}
   if(kind==="savings"){p.savings-=n;continue;}
   if(n>0){p.otherCredits+=n;p.income+=n;}
   else if(category(r)==="Ikke forbrug"){p.otherDebits-=n;p.expense-=n;}
@@ -1358,7 +1361,7 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
   const adjustments=reportingAdjustments(state).filter(a=>a.date>=p.from&&a.date<=p.to);
   p.income+=adjustments.reduce((n,a)=>n+minor(a.amount),0);
   const result=p.income-p.expense-p.savings-p.spending;
-  return {month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,income:p.income/100,expense:p.expense/100,savings:p.savings/100,spending:p.spending/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,result:result/100,rawMovement:p.rawMovement/100,internalMovement:p.internalMovement/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,adjustment:(p.rawMovement-result)/100};
+  return {month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,income:p.income/100,expense:p.expense/100,fixedExpense:p.fixedExpense/100,savings:p.savings/100,spending:p.spending/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,result:result/100,rawMovement:p.rawMovement/100,internalMovement:p.internalMovement/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,adjustment:(p.rawMovement-result)/100};
  });
  const snapshot=state.lastFetch?.to||null;
  const usable=bank?.enabled&&bank.bookedTotal!==null&&Number.isFinite(bank.bookedTotal)&&snapshot&&bank.accounts?.length===bank.expectedCount&&bank.accounts.every(a=>a.booked?.date===snapshot);
@@ -1383,6 +1386,98 @@ function carryCashBaseline(state,result){
  state.closedCash=[...(state.closedCash||[]).filter(x=>x.from!==base.from),{from:base.from,to:cycleDay(from,-1),closing:closing/100,carriedAt:snap.fetchedAt}].slice(-24);
  state.cashBaseline={from,through:cycleDay(from,-1),sessionTag:snap.sessionTag,accounts:ids,complete:true,fetchedAt:base.fetchedAt,opening:closing,entries:[],carried:true};
 }
+function financeInsights(periods,monthAt,monthIndex,cycleDay,minor){
+ const ordered=[...periods].sort((a,b)=>a.from.localeCompare(b.from));
+ const valid=p=>!p.open&&p.complete&&[p.income,p.expense,p.savings,p.spending,p.result,p.fixedExpense].every(Number.isFinite)&&Date.parse(p.to)>=Date.parse(p.from)&&Date.parse(p.to)-Date.parse(p.from)<=39*86400000&&Date.parse(p.to)-Date.parse(p.from)>=19*86400000;
+ const closed=ordered.filter(p=>!p.open);
+ const latest=[];
+ for(let i=closed.length-1;i>=0&&latest.length<12;i--){
+  const p=closed[i];
+  if(!valid(p)||latest.length&&(cycleDay(p.to,1)!==latest[0].from||monthIndex(latest[0].month)!==monthIndex(p.month)+1))break;
+  latest.unshift(p);
+ }
+ const sum=(ps,k)=>ps.reduce((n,p)=>n+minor(p[k]),0);
+ const days=ps=>ps.reduce((n,p)=>n+Math.round((Date.parse(p.to)-Date.parse(p.from))/86400000)+1,0);
+ const metrics=ps=>{
+  if(!ps.length)return null;
+  const income=sum(ps,"income"),saving=sum(ps,"savings"),expense=sum(ps,"fixedExpense"),result=sum(ps,"result"),spending=sum(ps,"spending");
+  return {count:ps.length,from:ps[0].from,to:ps.at(-1).to,savingsRate:income>0?100*saving/income:null,fixedShare:income>0?100*expense/income:null,averageResult:Math.round(result/ps.length)/100,dailySpending:Math.round(spending/days(ps))/100,averageFixed:Math.round(expense/ps.length)/100,averageSpending:Math.round(spending/ps.length)/100,averageIncome:Math.round(income/ps.length)/100,hasAdjustments:ps.some(p=>(p.reportingAdjustments||[]).length>0)};
+ };
+ const trend=latest.length>=6?{recent:metrics(latest.slice(-3)),previous:metrics(latest.slice(-6,-3))}:null;
+ return {metrics:metrics(latest.slice(-3)),trend,periods:latest.map(p=>({month:p.month,from:p.from,to:p.to,result:p.result,spending:p.spending,fixedExpense:p.fixedExpense})),available:latest.length};
+}
+
+function paymentChanges(state,info,today,monthAt,monthIndex,minor,privatePurchaseMask){
+ const period=info.ready?info.periods.at(-1):{from:monthAt(monthIndex(today)),to:today};
+ if(!period)return [];
+ const movedKeys=new Set(state.insightMovedKeys||[]);
+ return (state.agreements||[]).filter(a=>a.active&&a.kind==="expense"&&a.method!=="net"&&[1,3,6,12].includes(a.cadence)&&!(a.samples||[]).some(x=>privatePurchaseMask(state,x.key)!==null||movedKeys.has(x.key))).flatMap(a=>{
+  const samples=(a.samples||[]).filter(x=>x.date<=today&&Number.isFinite(x.amount)&&!(a.uncertain||[]).includes(monthAt(monthIndex(x.date)))).sort((a,b)=>a.date.localeCompare(b.date));
+  const latest=samples.at(-1),previous=samples.at(-2);
+  if(!latest||!previous||latest.date<period.from||latest.date>period.to||monthIndex(latest.date)-monthIndex(previous.date)!==a.cadence)return [];
+  const change=minor(latest.amount)-minor(previous.amount);
+  if(!change)return [];
+  const baseline=samples.slice(-4,-1);
+  const stable=baseline.length===3&&baseline.every((x,i)=>minor(x.amount)===minor(previous.amount)&&monthIndex(latest.date)-monthIndex(x.date)===(3-i)*a.cadence);
+  return [{id:a.id,name:a.name,previous:previous.amount,actual:latest.amount,change:change/100,date:latest.date,cadence:a.cadence,stable,annualImpact:stable?change*(12/a.cadence)/100:null}];
+ }).sort((a,b)=>Math.abs(b.change)-Math.abs(a.change));
+}
+
+function comparisonWindows(range,activePeriod,info,today,monthAt,monthIndex,cycleDay){
+ const elapsed=Math.round((Date.parse(range.to)-Date.parse(range.from))/86400000)+1;
+ const windows=[];
+ if(elapsed<1)return windows;
+ if(activePeriod){
+  const at=info.periods.findIndex(p=>p.month===activePeriod.month&&p.from===activePeriod.from);
+  if(at<0||(!activePeriod.open&&(elapsed<20||elapsed>40))||(activePeriod.open&&elapsed>40))return windows;
+  for(let i=at-1;i>=0&&windows.length<12;i--){
+   const p=info.periods[i],next=info.periods[i+1],length=Math.round((Date.parse(p.to)-Date.parse(p.from))/86400000)+1;
+   if(p.open||length<20||length>40||cycleDay(p.to,1)!==next.from||monthIndex(next.month)!==monthIndex(p.month)+1||(activePeriod.open&&length<elapsed))break;
+   windows.push({from:p.from,to:activePeriod.open?cycleDay(p.from,elapsed-1):p.to});
+  }
+ }else{
+  const m=monthIndex(range.from),fullEnd=cycleDay(monthAt(m+1),-1);
+  if(range.from!==monthAt(m)||range.to>fullEnd||(range.to!==fullEnd&&range.to!==today))return windows;
+  const full=range.to===fullEnd;
+  for(let i=1;i<=12;i++){
+   const from=monthAt(m-i),end=cycleDay(monthAt(m-i+1),-1),to=full?end:cycleDay(from,elapsed-1);
+   if(to>end)break;
+   windows.push({from,to});
+  }
+ }
+ return windows;
+}
+
+function spendingInsights(range,activePeriod,info,today,blocks,viewRows,monthAt,monthIndex,cycleDay,coversSpendingRange,minor){
+ if(!coversSpendingRange(blocks,range.from,range.to,monthAt,monthIndex,cycleDay))return {reason:"coverage",options:[]};
+ const windows=comparisonWindows(range,activePeriod,info,today,monthAt,monthIndex,cycleDay);
+ if(!windows.length)return {reason:"period",options:[]};
+ function aggregate(w){
+  const categories=new Map();let total=0,hidden=false;
+  for(const r of viewRows){
+   if(r.excluded||r.date<w.from||r.date>w.to||!Number.isFinite(r.amount))continue;
+   const n=minor(r.amount);total+=n;
+   if(r.privateMask===1||r.privateMask===-1)hidden=true;
+   categories.set(r.category,(categories.get(r.category)||0)+n);
+  }
+  return {total,categories,hidden};
+ }
+ const current=aggregate(range),history=[];
+ for(const w of windows){
+  if(!coversSpendingRange(blocks,w.from,w.to,monthAt,monthIndex,cycleDay))break;
+  history.push({...w,...aggregate(w)});
+ }
+ const options=[1,3,6,12].filter(n=>history.length>=n).map(n=>{
+  const ps=history.slice(0,n),total=ps.reduce((sum,p)=>sum+p.total,0),base=total/n,hidden=current.hidden||ps.some(p=>p.hidden);
+  const categories=hidden?[]:[...new Set([...current.categories.keys(),...ps.flatMap(p=>[...p.categories.keys()])])].map(category=>{
+   const a=current.categories.get(category)||0,b=ps.reduce((sum,p)=>sum+(p.categories.get(category)||0),0)/n;
+   return {category,current:a/100,baseline:Math.round(b)/100,change:Math.round(a-b)/100,percent:b>0?100*(a-b)/b:null};
+  }).sort((a,b)=>Math.abs(b.change)-Math.abs(a.change));
+  return {count:n,from:ps.at(-1).from,to:ps[0].to,current:current.total/100,baseline:Math.round(base)/100,change:Math.round(current.total-base)/100,percent:base>0?100*(current.total-base)/base:null,categories,categoriesHidden:hidden};
+ });
+ return {reason:options.length?null:"coverage",options,mode:activePeriod?.open||(!activePeriod&&range.to!==cycleDay(monthAt(monthIndex(range.from)+1),-1))?"elapsed":"full"};
+}
+
 function priceChanges(state,info,today){
  const period=info.ready?info.periods.at(-1):{from:monthAt(monthIndex(today)),to:today};
  return (state.agreements||[]).filter(a=>a.active&&a.kind==="expense"&&a.method!=="net").flatMap(a=>{
@@ -1602,6 +1697,10 @@ async function spendingAction(u:string,input:any){
   }
  }
  const view=spendView(d.state,rows,ledger,range,analysis);
+ const windows=comparisonWindows(range,activePeriod,info,today,monthAt,monthIndex,cycleDay);
+ const comparisonFrom=windows.at(-1)?.from||range.from;
+ const comparisonRows=windows.length?spendView(d.state,rows,ledger,{from:comparisonFrom,to:range.to},analysis).rows:view.rows;
+ const spendingComparison=spendingInsights(range,activePeriod,info,today,rawArchive.blocks,comparisonRows,monthAt,monthIndex,cycleDay,coversSpendingRange,minor);
  const bank=balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected);
  const currentBudget=range.to===today&&(activePeriod?.open||(!info.ready&&sameMonth));
  const anchorDate=d.state.lastFetch?.to;
@@ -1616,7 +1715,7 @@ async function spendingAction(u:string,input:any){
  const limits=financeSettings(d.state).limits;
  const categoryTotals={};for(const r of view.rows)if(!r.excluded)categoryTotals[r.category]=(categoryTotals[r.category]||0)+minor(r.amount);
  const categoryGoals=(activePeriod||(!info.ready&&sameMonth))?Object.entries(limits).map(([category,limit])=>({category,limit,spent:(categoryTotals[category]||0)/100})):[]; 
- return {enabled:true,connected:!!conn.connected,sharedAccountCount:scope.excludedCount,...view,reconciliation,cash,closing,comparison,reserve,daily,categoryGoals,consent:consentNotice(conn),refunds:{matched:[...analysis.links.values()].filter(x=>x.original.date>=range.from&&x.original.date<=range.to).length,unmatched:analysis.uncertain.filter(id=>rows.some(r=>r.id===id&&r.date>=range.from&&r.date<=range.to)).length},categories:spendCategories,from:range.from,to:range.to,coverageComplete:coversSpendingRange(decoded,range.from,range.to,monthAt,monthIndex,cycleDay),coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+ return {enabled:true,connected:!!conn.connected,sharedAccountCount:scope.excludedCount,...view,reconciliation,cash,closing,comparison,spendingComparison,reserve,daily,categoryGoals,consent:consentNotice(conn),refunds:{matched:[...analysis.links.values()].filter(x=>x.original.date>=range.from&&x.original.date<=range.to).length,unmatched:analysis.uncertain.filter(id=>rows.some(r=>r.id===id&&r.date>=range.from&&r.date<=range.to)).length},categories:spendCategories,from:range.from,to:range.to,coverageComplete:coversSpendingRange(decoded,range.from,range.to,monthAt,monthIndex,cycleDay),coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
 async function budgetSync(u:string,months:number,automatic=false){
