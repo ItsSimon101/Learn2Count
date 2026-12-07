@@ -892,7 +892,9 @@ async function spendingAction(u:string,input:any){
   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
   const r=rows.find(x=>x.id===input.id&&x.date>=range.from&&x.date<=range.to);
   if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.transfer||r.possibleInternal||internalKeySet(d.state).has(r.id))throw new SafeError(400,"Vælg en bogført udgift, ikke en intern overførsel.");
+  if(info.ready&&!cyclePeriod(info,r.date))throw new SafeError(409,"Der findes ingen kendt lønperiode for denne dato. Vælg kalendermåned i Indstillinger.");
   if(d.state.agreements.some(a=>a.samples.some(x=>x.key===r.id)))throw new SafeError(409,"Udgiften er allerede en fast aftale.");
+  if(ledger.rows.some(x=>x.fingerprint===r.id&&!x.fromSpending))throw new SafeError(409,"Udgiften er allerede registreret i budgettet.");
   const name=String(r.merchant||r.description||"Enkeltudgift").trim().slice(0,150)||"Enkeltudgift";
   const saved=await rpc("l2c_spend_move",{p_owner:u,p_key:r.id,p_date:r.date,p_amount:r.amount,p_name:name});
   if(saved.result==="previously_reviewed")throw new SafeError(409,"Posteringen er tidligere importeret. Kontrollér budgettet.");
@@ -965,6 +967,11 @@ async function budgetAction(u:string,input:any){
  if(action==="budget_unmove"){
   if(!uuid(input.id))throw new SafeError(400,"Ugyldig udgift.");
   const d=await budgetRead(u);
+  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+  const r=ledger.rows.find(x=>x.id===input.id&&x.fromSpending);
+  if(!r||!r.bookingDate)throw new SafeError(404,"Udgiften findes ikke længere.");
+  const m=monthAt(monthIndex(r.bookingDate)),blocks=d.state.spendingEnabled?await rpc("l2c_spending_get",{p_owner:u,p_from:m,p_to:m}):[];
+  if(!blocks.some(p=>(unseal(p.state).rows||[]).some(x=>x.id===r.fingerprint)))throw new SafeError(409,"Den oprindelige postering findes ikke i forbrugshistorikken. Udgiften er bevaret i Budget.");
   if(!await rpc("l2c_spend_unmove",{p_owner:u,p_id:input.id}))throw new SafeError(404,"Udgiften findes ikke længere.");
   return await unifiedView(u,d,input.month,!!conn.connected);
  }
