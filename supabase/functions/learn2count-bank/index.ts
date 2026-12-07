@@ -444,7 +444,7 @@ function spendView(state:any,rows:any[],ledger:any,range:any){
   if(seen.has(r.id)||r.date<range.from||r.date>range.to)continue;seen.add(r.id);accounts.set(r.accountId,r.account);
   if(fixed.has(r.id))continue;
   const cat=overrides[r.id]||rules[r.merchantId]||r.category;
-  const excluded=cat==="Ikke forbrug"||r.transfer&&!overrides[r.id]&&!rules[r.merchantId];
+  const excluded=cat==="Ikke forbrug"||r.transfer&&!overrides[r.id];
   if(r.amount<0&&!(r.refund&&merchantPurchases.has(r.merchantId)))continue;
   out.push({...r,category:cat,excluded,alreadyBudgeted:receipts.has(r.id)});
  }
@@ -473,14 +473,31 @@ async function spendingAction(u:string,input:any){
   const r=rows.find((x:any)=>x.id===input.id);
   if(!r||!spendCategories.includes(input.category))throw new SafeError(400,"Vælg en gyldig kategori.");
   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
-  if(input.scope==="merchant"){d.state.spendRules=d.state.spendRules||{};d.state.spendRules[r.merchantId]=input.category;}
+  if(input.scope==="merchant"&&!r.transfer){d.state.spendRules=d.state.spendRules||{};d.state.spendRules[r.merchantId]=input.category;}
   else{d.state.spendOverrides=d.state.spendOverrides||{};d.state.spendOverrides[r.id]=input.category;}
   await budgetSave(u,d);
  }else if(action!=="spend_status")throw new SafeError(400,"Ukendt forbrugshandling.");
  const combined=unifiedLedger(d.state,ledger,monthAt(monthIndex(budgetToday())),budgetToday());
- const sameMonth=monthIndex(range.from)===monthIndex(range.to)&&range.from===monthAt(monthIndex(range.from));
+ const sameMonth=monthIndex(range.from)===monthIndex(range.to)&&range.from===monthAt(monthIndex(range.from))&&(range.to===budgetToday()||monthIndex(range.to.slice(0,7)+"-01")!==monthIndex(new Date(Date.parse(range.to)+86400000).toISOString().slice(0,10)));
  const b=monthIndex(range.from)===monthIndex(budgetToday())?combined.projection:combined.history.find((x:any)=>x.month===monthAt(monthIndex(range.from)));
- return {enabled:true,connected:!!conn.connected,...spendView(d.state,rows,ledger,range),categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,allowance:sameMonth&&b?b.income-b.expense-b.savings:null,allowanceProjected:monthIndex(range.from)===monthIndex(budgetToday()),skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+ let comparison=null;
+ if(input.compare===true){
+  const first=new Date(range.from+"T00:00:00Z"),end=new Date(range.to+"T00:00:00Z"),duration=end.getTime()-first.getTime()+86400000;
+  let previousFrom=new Date(first.getTime()-duration).toISOString().slice(0,10),previousTo=new Date(first.getTime()-86400000).toISOString().slice(0,10);
+  // Calendar month-to-date uses equivalent days of previous calendar month.
+  if(range.from.endsWith("-01")&&monthIndex(range.from)===monthIndex(range.to)){
+   previousFrom=monthAt(monthIndex(range.from)-1);
+   const maxDay=Number(previousTo.slice(8,10)),day=Math.min(maxDay,Number(range.to.slice(8,10)));
+   previousTo=previousFrom.slice(0,7)+"-"+String(day).padStart(2,"0");
+  }
+  const old=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(previousFrom)),p_to:monthAt(monthIndex(previousTo))});
+  const oldDecoded=(old||[]).map((p:any)=>({...unseal(p.state),month:p.month}));
+  if(oldDecoded.length===monthIndex(previousTo)-monthIndex(previousFrom)+1){
+   const oldView=spendView(d.state,oldDecoded.flatMap((p:any)=>p.rows||[]),ledger,{from:previousFrom,to:previousTo});
+   comparison={from:previousFrom,to:previousTo,total:Math.round(oldView.rows.filter((r:any)=>!r.excluded).reduce((n:number,r:any)=>n+r.amount,0)*100)/100};
+  }
+ }
+ return {enabled:true,connected:!!conn.connected,...spendView(d.state,rows,ledger,range),comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,allowance:sameMonth&&b?b.income-b.expense-b.savings:null,allowanceProjected:monthIndex(range.from)===monthIndex(budgetToday()),skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
 async function budgetSync(u:string,months:number,automatic=false){
