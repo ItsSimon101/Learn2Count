@@ -289,7 +289,7 @@ function financingCandidates(state,rows,info,month,today){
  const period=info.ready?info.periods.find(p=>p.month===month):{from:month,to:month===monthAt(monthIndex(today))?today:cycleDay(monthAt(monthIndex(month)+1),-1)};
  if(!period)return [];
  const keys=financingKeys(state),internal=internalKeySet(state);
- return rows.filter(r=>r.date>=period.from&&r.date<=period.to&&!keys.has(r.id)&&!internal.has(r.id)&&!r.transfer&&!r.possibleInternal&&Number.isFinite(r.amount)&&r.amount!==0).sort((a,b)=>Math.abs(b.amount)-Math.abs(a.amount)).map(r=>({id:r.id,date:r.date,amount:-r.amount,name:r.merchant||"Bankpostering",description:(r.description||"").slice(0,300)}));
+ return rows.filter(r=>r.date>=period.from&&r.date<=period.to&&!keys.has(r.id)&&!internal.has(r.id)&&privatePurchaseMask(state,r.id)===null&&!r.transfer&&!r.possibleInternal&&Number.isFinite(r.amount)&&r.amount!==0).sort((a,b)=>Math.abs(b.amount)-Math.abs(a.amount)).map(r=>({id:r.id,date:r.date,amount:-r.amount,name:r.merchant||"Bankpostering",description:(r.description||"").slice(0,300)}));
 }
 function changeFinancing(state,rows,info,month,today,input){
  if(typeof input.id!=="string"||!(/^[0-9a-f]{64}$/.test(input.id)))throw new SafeError(400,"Ugyldig postering.");
@@ -539,7 +539,7 @@ function mergeBudget(state:any,result:any){
  state.lastFetch={count:result.all.length,from:result.from,to:result.to,requestedFrom:result.requestedFrom,skipped:result.skipped,unidentified:result.unidentified};
  return state;
 }
-function budgetEvidence(a:any){return (a.samples||[]).map((r:any)=>({date:r.date,amount:r.amount,bankText:r.bankText??null,textTruncated:!!r.textTruncated,textSource:r.textSource??null})).reverse();}
+function budgetEvidence(a:any,state:any={}){return (a.samples||[]).map((r:any)=>({date:r.date,amount:r.amount,bankText:r.bankText??null,textTruncated:!!r.textTruncated,textSource:r.textSource??null,privateMask:privatePurchaseMask(state,r.key)})).reverse();}
 function budgetView(d:any,m:unknown,connected:boolean){
  const today=budgetToday(),selected=typeof m==="string"&&/^\d{4}-(0[1-9]|1[0-2])-01$/.test(m)?m:monthAt(monthIndex(today));
  const mi=monthIndex(selected);
@@ -549,8 +549,8 @@ function budgetView(d:any,m:unknown,connected:boolean){
   const uncertain=(a.uncertain||[]).includes(selected);
   return {id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected,actual:uncertain?null:actual?.amount??null,uncertain,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,override:a.override??null};
  });
- const suggestions=d.state.suggestions.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected:median(a.samples.slice(-3).map((x:any)=>x.amount)),count:a.samples.length,transfer:!!a.transfer,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,samples:budgetEvidence(a)}));
- const agreements=d.state.agreements.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,active:a.active,method:a.method||"single",netGroups:a.method==="net"?a.netGroups:undefined,override:a.override??null,samples:budgetEvidence(a)}));
+ const suggestions=d.state.suggestions.filter(a=>!(a.samples||[]).some(r=>privatePurchaseMask(d.state,r.key)!==null)).map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected:median(a.samples.slice(-3).map((x:any)=>x.amount)),count:a.samples.length,transfer:!!a.transfer,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,samples:budgetEvidence(a,d.state)}));
+ const agreements=d.state.agreements.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,active:a.active,method:a.method||"single",netGroups:a.method==="net"?a.netGroups:undefined,override:a.override??null,samples:budgetEvidence(a,d.state)}));
  return {month:selected,rows,suggestions,agreements,auto:d.auto,connected,lastSync:d.state.lastSync,coverage:d.state.coverage,lastFetch:d.state.lastFetch??null,skipped:d.state.skipped,unidentified:d.state.unidentified||0};
 }
 
@@ -717,8 +717,13 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const netLedger=ledgerRefunds(ledger,analysis),bank=balanceSummary(d.state,await balanceSessionTag(u,connected),connected);
  const conn=await rpc("l2c_bank_status",{p_owner:u});
  const result=cycleResult(d.state,netLedger,selected,today,await cycleReceipts(u,ledger,info));
+ const privateAgreements=new Set((d.state.agreements||[]).filter(a=>(a.samples||[]).some(r=>privatePurchaseMask(d.state,r.key)!==null)).map(a=>a.id));
+ const privateManual=new Set((ledger.rows||[]).filter(r=>privatePurchaseMask(d.state,r.fingerprint)!==null).map(r=>r.id));
+ for(const a of view.agreements)if(privateAgreements.has(a.id))a.hasPrivate=true;
+ for(const r of result.rows)if(privateAgreements.has(r.id))r.hasPrivate=true;
+ for(const r of result.manual)if(privateManual.has(r.id))r.hasPrivate=true;
  const bankHistory=historicalCash(d.state,archive,ledger,result.cycle,today,analysis,bank);
- return {...view,...result,bankHistory,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,archive.rows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ return {...view,...result,bankHistory,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,archive.rows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -796,7 +801,7 @@ async function netArchive(u,state){
 function netCandidates(rows,state,query=""){
  const groups=new Map(),blocked=new Set([...internalKeySet(state),...financingKeys(state)]),q=String(query||"").trim().toLocaleLowerCase("da-DK").slice(0,100);
  for(const r of rows){
-  if(!netEligible(r)||blocked.has(r.id))continue;
+  if(!netEligible(r)||blocked.has(r.id)||privatePurchaseMask(state,r.id)!==null)continue;
   const key=netGroupKey(r);
   let g=groups.get(key);
   if(!g){g={key,name:r.merchant,account:r.account,income:0,outgoing:0,count:0,examples:[],matched:false};groups.set(key,g);}
@@ -1111,6 +1116,30 @@ function priceChanges(state,info,today){
  });
 }
 
+
+// Display-only privacy preferences. The signed transaction and all ledger calculations remain intact.
+function privatePurchaseMask(state,id){
+ const value=state.privatePurchases?.[id];
+ return value===-1||value===1?value:null;
+}
+function privatePurchaseEligible(state,r,ledger){
+ if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.transfer||r.possibleInternal||internalKeySet(state).has(r.id)||financingKeys(state).has(r.id))return false;
+ if((state.agreements||[]).some(a=>(a.samples||[]).some(x=>x.key===r.id)))return false;
+ return !(ledger.rows||[]).some(x=>x.fingerprint===r.id);
+}
+function setPurchasePrivacy(state,row,ledger,hidden,offset){
+ if(typeof hidden!=="boolean")throw new SafeError(400,"Ugyldigt valg.");
+ const flags={...(state.privatePurchases||{})};
+ if(hidden){
+  if(!privatePurchaseEligible(state,row,ledger))throw new SafeError(400,"Vælg en almindelig bogført udgift i Forbrug.");
+  if(privatePurchaseMask(state,row.id)===null){
+   if(Object.keys(flags).length>=5000)throw new SafeError(409,"For mange skjulte køb.");
+   flags[row.id]=offset===-1?-1:1;
+  }
+ }else delete flags[row.id];
+ state.privatePurchases=flags;
+}
+
 function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
  const internal=internalKeySet(state),financing=financingKeys(state);
  const fixed=new Set((state.agreements||[]).flatMap((a:any)=>(a.samples||[]).map((r:any)=>r.key)));
@@ -1128,7 +1157,7 @@ function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
   const cat=r.attributedRefund?r.category:overrides[r.id]||rules[r.merchantId]||r.category;
   const excluded=cat==="Ikke forbrug"||r.transfer||r.possibleInternal||internal.has(r.id);
   
-  out.push({...r,category:cat,excluded,alreadyBudgeted:receipts.has(r.id)});
+  out.push({...r,category:cat,excluded,alreadyBudgeted:receipts.has(r.id),privateMask:privatePurchaseMask(state,r.refundOf||r.id),canUndisclose:privatePurchaseEligible(state,r,ledger)&&!r.attributedRefund});
  }
  return {rows:out.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)),accounts:[...accounts].map(([id,n])=>({id,name:"Konto "+n}))};
 }
@@ -1223,7 +1252,7 @@ async function spendingAction(u:string,input:any){
  }
  if(action==="spend_disable"){
   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
-  d.state.spendingEnabled=false;d.state.spendRules={};d.state.spendOverrides={};await budgetSave(u,d);
+  d.state.spendingEnabled=false;d.state.spendRules={};d.state.spendOverrides={};d.state.privatePurchases={};await budgetSave(u,d);
   if(!await rpc("l2c_spending_clear",{p_owner:u,p_revision:d.revision+1}))throw new SafeError(409,"Forbrug er slået fra, men sletning skal forsøges igen.");
   return {enabled:false,connected:!!conn.connected};
  }
@@ -1240,6 +1269,7 @@ async function spendingAction(u:string,input:any){
   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
   const r=rows.find(x=>x.id===input.id&&x.date>=range.from&&x.date<=range.to);
   if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.transfer||r.possibleInternal||internalKeySet(d.state).has(r.id)||financingKeys(d.state).has(r.id))throw new SafeError(400,"Vælg en bogført udgift, ikke en intern overførsel.");
+  if(privatePurchaseMask(d.state,r.id)!==null)throw new SafeError(409,"Gør købet synligt igen, før du flytter det til Budget.");
   if(info.ready&&!cyclePeriod(info,r.date))throw new SafeError(409,"Der findes ingen kendt lønperiode for denne dato. Vælg kalendermåned i Indstillinger.");
   if(d.state.agreements.some(a=>a.samples.some(x=>x.key===r.id)))throw new SafeError(409,"Udgiften er allerede en fast aftale.");
   if(ledger.rows.some(x=>x.fingerprint===r.id&&!x.fromSpending))throw new SafeError(409,"Udgiften er allerede registreret i budgettet.");
@@ -1248,9 +1278,16 @@ async function spendingAction(u:string,input:any){
   if(saved.result==="previously_reviewed")throw new SafeError(409,"Posteringen er tidligere importeret. Kontrollér budgettet.");
   if(!["saved","already"].includes(saved.result))throw new SafeError(409,"Udgiften kunne ikke flyttes.");
   ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+ }else if(action==="spend_privacy"){
+  if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
+  const r=rows.find(x=>x.id===input.id&&x.date>=range.from&&x.date<=range.to);
+  if(!r||typeof input.id!=="string"||!(/^[0-9a-f]{64}$/.test(input.id)))throw new SafeError(400,"Vælg en gyldig postering.");
+  setPurchasePrivacy(d.state,r,ledger,input.hidden,(randomBytes(1)[0]&1)?1:-1);
+  await budgetSave(u,d);
  }else if(action==="spend_category"){
   const r=rows.find((x:any)=>x.id===input.id);
   if(!r||r.date<range.from||r.date>range.to||!spendCategories.includes(input.category))throw new SafeError(400,"Vælg en gyldig kategori.");
+  if(privatePurchaseMask(d.state,r.id)!==null)throw new SafeError(409,"Gør købet synligt igen, før du ændrer kategorien.");
   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
   if(input.scope==="merchant"&&!r.transfer){d.state.spendRules=d.state.spendRules||{};d.state.spendRules[r.merchantId]=input.category;}
   else{d.state.spendOverrides=d.state.spendOverrides||{};d.state.spendOverrides[r.id]=input.category;}
