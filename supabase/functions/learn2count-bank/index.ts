@@ -1,4 +1,4 @@
-import { createPrivateKey, sign, createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
+import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { Buffer } from "node:buffer";
 const APP = "https://learn2count-plum.vercel.app";
 const BASE = "https://api.enablebanking.com";
@@ -14,22 +14,39 @@ function checkConfig(){
  if(!uuid(env("LEARN2COUNT_BANK_OWNER_ID")) || !uuid(env("ENABLE_BANKING_APP_ID")) || !env("ENABLE_BANKING_PRIVATE_KEY")) throw new SafeError(503,"Bankforbindelsen mangler opsætning.");
 }
 const pem = () => env("ENABLE_BANKING_PRIVATE_KEY").replace(/\\n/g,"\n").trim();
+function derTLV(tag:number, body:Uint8Array){
+ const n=body.length;const len:number[]=[];
+ if(n<128)len.push(n);else{let x=n;const bytes:number[]=[];while(x){bytes.unshift(x&255);x=Math.floor(x/256);}len.push(128|bytes.length,...bytes);}
+ const result=new Uint8Array(1+len.length+n);result[0]=tag;result.set(len,1);result.set(body,1+len.length);return result;
+}
+function joinBytes(...parts:Uint8Array[]){const result=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let offset=0;for(const p of parts){result.set(p,offset);offset+=p.length;}return result;}
+function parseKey(raw:string){
+ let t=raw.replace(/^\uFEFF/,"").trim().replace(/\\r\\n|\\n|\\r/g,"\n");
+ if(t.startsWith('"')&&t.endsWith('"')){try{const decoded=JSON.parse(t);if(typeof decoded==="string")t=decoded.trim();}catch{}}
+ // Accept a complete PEM file encoded as base64, avoiding multiline paste issues.
+ if(!t.includes("-----BEGIN")&&/^[A-Za-z0-9+/=\s]+$/.test(t)){
+  try{const decoded=new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g,"")),c=>c.charCodeAt(0))).replace(/^\uFEFF/,"").trim();if(decoded.includes("-----BEGIN"))t=decoded;}catch{}
+ }
+ if(t.includes("-----BEGIN ENCRYPTED PRIVATE KEY-----"))throw new SafeError(503,"BANK_KEY_FORMAT: Nøglen er krypteret med adgangskode. Brug den originale PEM fra Enable Banking.");
+ const match=t.match(/-----BEGIN (RSA PRIVATE KEY|PRIVATE KEY)-----([\s\S]*?)-----END \1-----/);
+ if(!match)throw new SafeError(503,"BANK_KEY_FORMAT: Privat PEM-header eller slutlinje mangler. Indsæt hele nøglefilen.");
+ const b64=match[2].replace(/\s/g,"");let der:Uint8Array;
+ try{if(!/^[A-Za-z0-9+/]+={0,2}$/.test(b64))throw Error();der=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));}catch{throw new SafeError(503,"BANK_KEY_DATA: PEM-indholdet er ikke gyldigt Base64.");}
+ if(match[1]==="RSA PRIVATE KEY"){
+  // Wrap PKCS#1 in PKCS#8 PrivateKeyInfo for native WebCrypto.
+  der=derTLV(0x30,joinBytes(Uint8Array.of(0x02,0x01,0x00),Uint8Array.of(0x30,0x0d,0x06,0x09,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01,0x05,0x00),derTLV(0x04,der)));
+ }
+ return der;
+}
 async function jwt(){
  const now=Math.floor(Date.now()/1000);
- const b64=(x: unknown)=>Buffer.from(JSON.stringify(x)).toString("base64url");
+ const b64=(x:unknown)=>Buffer.from(JSON.stringify(x)).toString("base64url");
  const unsigned=b64({typ:"JWT",alg:"RS256",kid:env("ENABLE_BANKING_APP_ID")})+"."+b64({iss:"enablebanking.com",aud:"api.enablebanking.com",iat:now,exp:now+120});
- try {
-  const text=pem();
-  let sig:Uint8Array;
-  if(text.includes("-----BEGIN PRIVATE KEY-----")){
-   const der=Buffer.from(text.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g,""),"base64");
-   const privateKey=await crypto.subtle.importKey("pkcs8",new Uint8Array(der),{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
-   sig=new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",privateKey,new TextEncoder().encode(unsigned)));
-  }else if(text.includes("-----BEGIN RSA PRIVATE KEY-----")){
-   sig=sign("RSA-SHA256",Buffer.from(unsigned),createPrivateKey(text));
-  }else throw Error("PEM format");
-  return unsigned+"."+Buffer.from(sig).toString("base64url");
- }catch{throw new SafeError(503,"BANK_KEY: Den private nøgle kunne ikke læses eller bruges til signering. Kontrollér hele PEM-filen i Supabase.");}
+ const der=parseKey(pem());let privateKey:CryptoKey;
+ try{privateKey=await crypto.subtle.importKey("pkcs8",der,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);}
+ catch{throw new SafeError(503,"BANK_KEY_IMPORT: PEM-formatet blev fundet, men nøglen er ugyldig eller ufuldstændig.");}
+ try{const sig=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",privateKey,new TextEncoder().encode(unsigned));return unsigned+"."+Buffer.from(sig).toString("base64url");}
+ catch{throw new SafeError(503,"BANK_KEY_SIGN: Nøglen blev indlæst, men signering mislykkedes.");}
 }
 const key = () => createHash("sha256").update("learn2count-bank-session-v1\0").update(pem()).digest();
 function seal(v: unknown){const iv=randomBytes(12),c=createCipheriv("aes-256-gcm",key(),iv);const payload=Buffer.concat([c.update(JSON.stringify(v),"utf8"),c.final()]);return Buffer.concat([iv,c.getAuthTag(),payload]).toString("base64url");}
