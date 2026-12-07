@@ -516,6 +516,91 @@ function cardProbeSummary(rows,probe,excluded,from,to,skipped,unidentified){
  return {checkedAt:new Date().toISOString(),from,to,debits,withCard,ambiguous,distinct:distinct.size,detailAvailable,partial:!!(skipped||unidentified)};
 }
 
+
+function inspectCardFields(t,suffixes){
+ const out=suffixes.map(()=>({cpan:0,text:0,other:0}));
+ const additional=t?.debtor_account_additional_identification;
+ const entries=[...(Array.isArray(additional)?additional:additional?[additional]:[]),t?.debtor_account?.other,t?.debtor_account];
+ for(const x of entries){
+  if(String(x?.scheme_name||"").toUpperCase()!=="CPAN"||typeof x.identification!=="string")continue;
+  const v=x.identification.trim().replace(/[\s-]/g,"");
+  if(!/^[\d*xX•●#]{4,32}$/.test(v))continue;
+  suffixes.forEach((s,i)=>{if(v.endsWith(s))out[i].cpan=1;});
+ }
+ function walk(v,depth=0){
+  if(depth>10||v==null)return;
+  if(Array.isArray(v)){for(const x of v)walk(x,depth+1);return;}
+  if(typeof v==="object"){for(const x of Object.values(v))walk(x,depth+1);return;}
+  if(typeof v!=="string"&&typeof v!=="number")return;
+  const value=String(v).slice(0,20000);
+  const runs=value.match(/\d{4,}/g)||[];
+  const cardLike=value.match(/(?:kort(?:nummer|nr\.?|et)?|card(?:\s*(?:number|no\.?))?|visa|mastercard|slutter\s+på|ending\s+in)\s*[:#-]?\s*[*xX•●#\d\s-]{0,32}\d{4}(?!\d)|[*xX•●]{2,}\s*\d{4}(?!\d)/gi)||[];
+  suffixes.forEach((s,i)=>{
+   if(runs.some(n=>n.endsWith(s)))out[i].other=1;
+   if(cardLike.some(n=>n.trim().endsWith(s)))out[i].text=1;
+  });
+ }
+ walk(t);
+ return out.map(x=>x.cpan?{cpan:1,text:0,other:0}:x.text?{cpan:0,text:1,other:0}:x);
+}
+
+async function detailedCardCheck(u:string,input:any){
+ const suffixes=input.suffixes;
+ if(!Array.isArray(suffixes)||suffixes.length!==2||suffixes.some(s=>typeof s!=="string"||!/^\d{4}$/.test(s))||suffixes[0]===suffixes[1])throw new SafeError(400,"Angiv to forskellige kortreferencer med fire cifre.");
+ const state=(await budgetRead(u)).state,excluded=excludedAccountIds(state);
+ const session=await liveSession(u),info=await eb("/sessions/"+session.session_id);
+ if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
+ const today=budgetToday(),from=new Date(Date.parse(today+"T00:00:00Z")-29*86400000).toISOString().slice(0,10);
+ const zero=()=>suffixes.map(()=>({cpan:0,text:0,other:0}));
+ const result={from,to:today,list:zero(),detail:zero(),scanned:0,detailAvailable:0,detailAttempted:0,detailSucceeded:0,detailFailed:0,partial:false};
+ const add=(target,t)=>{const found=inspectCardFields(t,suffixes);found.forEach((x,i)=>{target[i].cpan+=x.cpan;target[i].text+=x.text;target[i].other+=x.other;});return found;};
+ const seen=new Set(),candidates:any[]=[];let pages=0;const deadline=Date.now()+65000;
+ for(const a of session.accounts.filter(x=>uuid(x.uid))){
+  const ah=info.accounts_data?.find(x=>x.uid===a.uid)?.identification_hash;
+  if(typeof ah!=="string"||!ah){result.partial=true;continue;}
+  if(excluded.has(hash("spend-account:"+ah)))continue;
+  let cursor:string|undefined;const cursors=new Set();
+  do{
+   if(++pages>8||Date.now()>deadline){result.partial=true;break;}
+   const qs=new URLSearchParams({date_from:from,date_to:today,transaction_status:"BOOK"});
+   if(cursor)qs.set("continuation_key",cursor);
+   let v:any;try{v=await eb("/accounts/"+a.uid+"/transactions?"+qs.toString());}catch(e){if(!result.scanned)throw e;result.partial=true;break;}
+   if(!Array.isArray(v?.transactions)){result.partial=true;break;}
+   for(const t of v.transactions){
+    const r=normalized(t,ah,0,from,today);
+    if(!r||r.amount>=0||seen.has(r.key))continue;
+    seen.add(r.key);result.scanned++;
+    const found=add(result.list,t);
+    if(typeof t.transaction_id==="string"&&t.transaction_id.trim()&&t.transaction_id.length<1024){
+     result.detailAvailable++;
+     if(!found.some(x=>x.cpan)){
+      const card=!!budgetIdentity(t,r,ah)?.card;
+      candidates.push({uid:a.uid,id:t.transaction_id,date:r.date,card,weak:found.some(x=>x.text||x.other)});
+     }
+    }
+   }
+   cursor=typeof v.continuation_key==="string"&&v.continuation_key?v.continuation_key:undefined;
+   if(cursor){if(cursors.has(cursor)){result.partial=true;break;}cursors.add(cursor);}
+  }while(cursor);
+  if(pages>=8||Date.now()>deadline){result.partial=true;break;}
+ }
+ candidates.sort((a,b)=>Number(b.card)-Number(a.card)||Number(b.weak)-Number(a.weak)||b.date.localeCompare(a.date));
+ const sample=candidates.slice(0,6);
+ for(let i=0;i<sample.length;i+=2){
+  if(Date.now()>deadline){result.partial=true;break;}
+  const batch=sample.slice(i,i+2);result.detailAttempted+=batch.length;
+  const statuses=await Promise.all(batch.map(async c=>{
+   try{
+    const t=await eb("/accounts/"+c.uid+"/transactions/"+encodeURIComponent(c.id));
+    if(!t||typeof t!=="object"||Array.isArray(t))throw Error();
+    add(result.detail,t);result.detailSucceeded++;return false;
+   }catch(e){result.detailFailed++;return e instanceof SafeError&&e.status===429;}
+  }));
+  if(statuses.some(Boolean)){result.partial=true;break;}
+ }
+ return result;
+}
+
 async function collectBudget(u:string,months:number,state:any={}){
  const session=await liveSession(u),info=await eb("/sessions/"+session.session_id);
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
@@ -1600,7 +1685,8 @@ Deno.serve(async(req:Request)=>{
  try{
   checkConfig();const u=await owner(req);
   const input=await req.json();const action=input?.action;
-  if(action==="status"){const status=await rpc("l2c_bank_status",{p_owner:u});const tag=await balanceSessionTag(u,!!status.connected);return json({...status,balancesEnabled:!!tag?.allowed});}
+  if(action==="card_check")return json(await detailedCardCheck(u,input));
+   if(action==="status"){const status=await rpc("l2c_bank_status",{p_owner:u});const tag=await balanceSessionTag(u,!!status.connected);return json({...status,balancesEnabled:!!tag?.allowed});}
   if(typeof action==="string"&&action.startsWith("budget_"))return json(await budgetAction(u,input));
   if(typeof action==="string"&&action.startsWith("spend_"))return json(await spendingAction(u,input));
   if(action==="preview")return json(await preview(u,input.month));
