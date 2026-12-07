@@ -287,6 +287,83 @@ async function refreshStoredInternal(u,state){
  rememberInternal(state,detectInternal(rows));
 }
 
+
+function parseBankBalance(data,today){
+ const valid=(Array.isArray(data?.balances)?data.balances:[]).filter(b=>b.balance_amount?.currency==="DKK"&&typeof b.balance_amount.amount==="string"&&/^-?\d+(\.\d{1,2})?$/.test(b.balance_amount.amount)&&Math.abs(Number(b.balance_amount.amount))<1e12);
+ function pick(types){
+  for(const type of types){
+   const b=valid.filter(x=>x.balance_type===type).sort((a,b)=>String(b.reference_date||b.last_change_date_time||"").localeCompare(String(a.reference_date||a.last_change_date_time||"")))[0];
+   if(!b)continue;
+   const date=typeof b.reference_date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.reference_date)&&b.reference_date<=today?b.reference_date:type==="ITBD"?today:null;
+   return {amount:Math.round(Number(b.balance_amount.amount)*100)/100,type,date,ref:typeof b.last_committed_transaction==="string"&&b.last_committed_transaction.length<=2048?b.last_committed_transaction:null};
+  }
+  return null;
+ }
+ return {booked:pick(["ITBD","CLBD"]),available:pick(["ITAV","CLAV"])};
+}
+function balanceAnchor(b,rows,requestedFrom,complete){
+ if(!complete||!b.booked?.date||!b.booked?.key||requestedFrom>b.booked.date)return null;
+ const own=rows.filter(r=>r.accountId===b.id),date=b.booked.date;
+ if(!own.some(r=>r.key===b.booked.key&&r.date<=date))return null;
+ const same=own.filter(r=>r.date===date);
+ if(same.length>500)return null;
+ return {date,keys:same.map(r=>r.key),amount:b.booked.amount,last:b.booked.key};
+}
+function compareBalance(old,b,rows,requestedFrom,complete){
+ const prev=old?.anchor,now=balanceAnchor(b,rows,requestedFrom,complete);
+ if(!prev||!now||prev.date>now.date||requestedFrom>prev.date)return {anchor:now,check:null};
+ const own=rows.filter(r=>r.accountId===b.id&&r.date>=prev.date&&r.date<=now.date);
+ const seen=new Set(own.map(r=>r.key));
+ if(!prev.keys.every(k=>seen.has(k))||!rows.some(r=>r.accountId===b.id&&r.key===prev.last))return {anchor:now,check:null};
+ // Transactions and balances are separate bank responses; result is a consistency check, not an audit.
+ const previous=new Set(prev.keys);
+ const movement=own.filter(r=>r.date>prev.date||!previous.has(r.key)).reduce((n,r)=>n+Math.round(r.amount*100),0);
+ const difference=Math.round(now.amount*100)-Math.round(prev.amount*100)-movement;
+ return {anchor:now,check:{from:prev.date,to:now.date,movement:movement/100,difference:difference/100}};
+}
+function updateBalances(state,result){
+ if(!result.balanceData)return;
+ const data=result.balanceData;
+ const previous=state.bankBalances?.accounts||[];
+ const accounts=data.accounts.map(b=>{
+  const prior=previous.find(x=>x.id===b.id);
+  if(!b.booked&&!b.available)return {...b,anchor:null,check:null};
+  const calc=compareBalance(prior,b,result.all,result.requestedFrom,!result.skipped&&!result.unidentified);
+  return {...b,...calc};
+ });
+ state.bankBalances={fetchedAt:data.fetchedAt,accounts,expectedCount:data.expectedCount,sessionTag:data.sessionTag};
+}
+function balanceSummary(state,sessionTag,connected){
+ const snap=state.bankBalances;
+ if(!connected)return {enabled:false,needsConsent:false,accounts:[]};
+ if(!sessionTag?.allowed)return {enabled:false,needsConsent:true,accounts:[]};
+ if(!snap||snap.sessionTag!==sessionTag.tag)return {enabled:true,needsConsent:false,accounts:[],fetchedAt:null};
+ const accounts=snap.accounts.map(a=>({id:a.id,name:a.name,booked:a.booked?{amount:a.booked.amount,type:a.booked.type,date:a.booked.date}:null,available:a.available?{amount:a.available.amount,type:a.available.type,date:a.available.date}:null,check:a.check||null}));
+ const total=k=>accounts.length===snap.expectedCount&&accounts.length>0&&accounts.every(a=>a[k])?Math.round(accounts.reduce((n,a)=>n+Math.round(a[k].amount*100),0))/100:null;
+ return {enabled:true,needsConsent:false,accounts,fetchedAt:snap.fetchedAt,expectedCount:snap.expectedCount,bookedTotal:total("booked"),availableTotal:total("available")};
+}
+async function balanceSessionTag(u,connected){
+ if(!connected)return null;
+ const encrypted=await rpc("l2c_bank_session",{p_owner:u});if(!encrypted)return null;
+ const session=unseal(encrypted);return {allowed:session.balances===true,tag:hash("balance-session:"+session.session_id)};
+}
+async function collectBalances(session,info,today){
+ // Never request balances from a transactions-only session.
+ if(session.balances!==true)return null;
+ const accounts=session.accounts.filter(a=>uuid(a.uid));
+ const result=[];
+ for(let i=0;i<accounts.length;i++){
+  const a=accounts[i],meta=info.accounts_data?.find(x=>x.uid===a.uid),ah=meta?.identification_hash;
+  if(!ah)continue;
+  const id=hash("spend-account:"+ah),name=typeof a.name==="string"&&a.name.trim()?a.name.trim().slice(0,80):"Konto "+(i+1);
+  let b={booked:null,available:null};
+  try{b=parseBankBalance(await eb("/accounts/"+a.uid+"/balances"),today);}catch{/* Balance retrieval must not interrupt transaction sync. */}
+  for(const v of [b.booked,b.available])if(v){v.key=v.ref?hash(JSON.stringify([ah,v.ref])):null;delete v.ref;}
+  result.push({id,name,...b});
+ }
+ return {accounts:result,expectedCount:accounts.length,fetchedAt:new Date().toISOString(),sessionTag:hash("balance-session:"+session.session_id)};
+}
+
 async function collectBudget(u:string,months:number){
  const session=await liveSession(u),info=await eb("/sessions/"+session.session_id);
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
@@ -327,7 +404,8 @@ async function collectBudget(u:string,months:number){
  const all=detectInternal([...records.values()]);
  if(unidentified===accounts.length)throw new SafeError(422,"Ingen konti har sikker kontoidentifikation.");
  const dates=all.map(x=>x.date).sort();
- return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified};
+ const balanceData=await collectBalances(session,info,today);
+ return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified,balanceData};
 }
 function budgetSample(r:any){return {key:r.key,date:r.date,amount:Math.abs(r.amount),bankText:r.bankText??null,textTruncated:!!r.textTruncated,textSource:r.textSource??null};}
 function mergeBudget(state:any,result:any){
@@ -549,7 +627,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const today=budgetToday(),info=cycleInfo(clean.state,today),selected=cycleSelect(info,m,today);
  const view=budgetView(clean,selected,connected);
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
- return {...view,...cycleResult(d.state,ledger,selected,today,await cycleReceipts(u,ledger,info))};
+ return {...view,...cycleResult(d.state,ledger,selected,today,await cycleReceipts(u,ledger,info)),bankBalances:balanceSummary(d.state,await balanceSessionTag(u,connected),connected)};
 }
 
 
@@ -749,7 +827,7 @@ async function spendingAction(u:string,input:any){
    comparison={from:previousFrom,to:previousTo,total:Math.round(oldView.rows.filter((r:any)=>!r.excluded).reduce((n:number,r:any)=>n+r.amount,0)*100)/100};
   }
  }
- return {enabled:true,connected:!!conn.connected,...spendView(d.state,rows,ledger,range),comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+ return {enabled:true,connected:!!conn.connected,...spendView(d.state,rows,ledger,range),comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected),allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
 async function budgetSync(u:string,months:number,automatic=false){
@@ -765,6 +843,7 @@ async function budgetSync(u:string,months:number,automatic=false){
  d.state=mergeBudget(d.state,{...result,all:result.all.filter(r=>!claimed.has(r.key)&&!r.possibleInternal&&(!internal.has(r.key)||r.amount<0&&r.transfer))});
  // Coverage must reflect the complete fetch, not the filtered agreement analysis.
  d.state.lastFetch.count=result.all.length;
+ updateBalances(d.state,result);
  const refreshed=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText&&!hadText.has(r.key)).map((r:any)=>r.key)));
  d.state.lastFetch.newSuggestions=d.state.suggestions.filter((a:any)=>!before.has(a.id)).length;
  d.state.lastFetch.newDescriptions=refreshed.size;
@@ -843,9 +922,9 @@ Deno.serve(async(req:Request)=>{
    if(!code||p.has("error"))return redirect(false);
    const v=await eb("/sessions","POST",{code});
    const expires=String(v?.access?.valid_until||"");
-   const accounts=Array.isArray(v?.accounts)?v.accounts.filter((a:any)=>uuid(a.uid)).map((a:any)=>({uid:a.uid})):[]; 
+   const accounts=Array.isArray(v?.accounts)?v.accounts.filter((a:any)=>uuid(a.uid)).map((a:any)=>({uid:a.uid,name:typeof a.name==="string"?a.name.slice(0,80):null})):[]; 
    if(!uuid(v?.session_id)||v?.aspsp?.country!=="DK"||!accounts.length||!Number.isFinite(Date.parse(expires))||Date.parse(expires)<=Date.now())return redirect(false);
-   const saved=await rpc("l2c_bank_finish",{p_owner:u,p_hash:hash(state),p_encrypted:seal({session_id:v.session_id,accounts}),p_expires:expires,p_count:accounts.length});if(!saved){try{await eb("/sessions/"+v.session_id,"DELETE");}catch{}return redirect(false);}
+   const saved=await rpc("l2c_bank_finish",{p_owner:u,p_hash:hash(state),p_encrypted:seal({session_id:v.session_id,accounts,balances:v.access?.balances===true}),p_expires:expires,p_count:accounts.length});if(!saved){try{await eb("/sessions/"+v.session_id,"DELETE");}catch{}return redirect(false);}
    return redirect(true);
   }catch{return redirect(false);}
  }
@@ -859,7 +938,7 @@ Deno.serve(async(req:Request)=>{
  try{
   checkConfig();const u=await owner(req);
   const input=await req.json();const action=input?.action;
-  if(action==="status")return json(await rpc("l2c_bank_status",{p_owner:u}));
+  if(action==="status"){const status=await rpc("l2c_bank_status",{p_owner:u});const tag=await balanceSessionTag(u,!!status.connected);return json({...status,balancesEnabled:!!tag?.allowed});}
   if(typeof action==="string"&&action.startsWith("budget_"))return json(await budgetAction(u,input));
   if(typeof action==="string"&&action.startsWith("spend_"))return json(await spendingAction(u,input));
   if(action==="preview")return json(await preview(u,input.month));
@@ -872,7 +951,7 @@ Deno.serve(async(req:Request)=>{
    const state=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
    if(!await rpc("l2c_bank_begin",{p_owner:u,p_hash:hash(state)}))throw new SafeError(409,"Forbindelsen er allerede oprettet.");
    const expires=new Date(Date.now()+1000*(Math.min(bank.maximum_consent_validity,180*86400)-60)).toISOString();
-   const v=await eb("/auth","POST",{access:{valid_until:expires,balances:false,transactions:true},aspsp:{name:bank.name,country:"DK"},state,redirect_url:CALLBACK,psu_type:"personal",language:"da"});
+   const v=await eb("/auth","POST",{access:{valid_until:expires,balances:true,transactions:true},aspsp:{name:bank.name,country:"DK"},state,redirect_url:CALLBACK,psu_type:"personal",language:"da"});
    let url:URL;try{url=new URL(v?.url);}catch{throw new SafeError(502,"BANK_AUTH: Intet gyldigt godkendelseslink modtaget.");}if(url.protocol!=="https:"||!(url.hostname==="enablebanking.com"||url.hostname.endsWith(".enablebanking.com")))throw new SafeError(502,"Ugyldigt godkendelseslink.");
    return json({url:url.href});
   }
