@@ -861,6 +861,8 @@ function cycleResult(state,ledger,m,today,receiptDates=new Map()){
 }
 
 function unifiedName(v:unknown){return String(v??"").normalize("NFKC").trim().toLocaleLowerCase("da-DK").replace(/\s+/g," ");}
+function receiptMatch(r,x){return !!r.fingerprint&&(r.fingerprint===x?.key||!!x?.keys?.includes(r.fingerprint));}
+function canMatchManualEstimate(r,a,links){return !r.fingerprint&&!r.fromSpending&&r.kind===a.kind&&(!links[r.id]||links[r.id]===a.id);}
 function unifiedLedger(state:any,ledger:any,selected:string,today:string,currentMonth?:string){
  const now=currentMonth||monthAt(monthIndex(today)),selectedIndex=monthIndex(selected);
  const manual=Array.isArray(ledger.rows)?ledger.rows:[],all=state.agreements||[],months=new Map<string,any>(),matched=new Map<string,string>(),collisions=new Set<string>();
@@ -891,18 +893,21 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string,current
  for(const m of monthKeys){
   const list=manualByMonth.get(m)||[], actual=byMonth.get(m)||[], b=bucket(m), paired=new Set<string>(), usedBank=new Set<string>();
   // Exact transaction receipts are authoritative even if the manual label was changed.
-  const possible=(r:any,a:any,x:any)=>!!r.fingerprint&&(r.fingerprint===x?.key||x?.keys?.includes(r.fingerprint))||links[r.id]===a.id;
   function pair(r:any,a:any){paired.add(r.id);usedBank.add(a.id);matched.set(r.id,a.id);}
   for(const {a,x} of actual){
-   const candidates=list.filter(r=>!paired.has(r.id)&&possible(r,a,x));
+   const candidates=list.filter(r=>!paired.has(r.id)&&receiptMatch(r,x));
    for(const r of candidates)pair(r,a);
+  }
+  // An explicit link may consolidate a manual estimate, not a different booked receipt.
+  for(const {a} of actual){
+   for(const r of list.filter(r=>!paired.has(r.id)&&canMatchManualEstimate(r,a,links)&&links[r.id]===a.id))pair(r,a);
   }
   // An exact unique same-kind, same-name recurring row is a duplicate even when the amount varies.
   // One-off rows also need the identical amount. Never guess on ambiguous names/amounts.
   for(const {a,x} of actual){
    if(usedBank.has(a.id))continue;
    const names=new Set([unifiedName(a.name),unifiedName(x.bankText)].filter(Boolean));
-   const candidates=list.filter(r=>!paired.has(r.id)&&!r.fromSpending&&!links[r.id]&&r.kind===a.kind&&names.has(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(x.amount*100)));
+   const candidates=list.filter(r=>!paired.has(r.id)&&canMatchManualEstimate(r,a,links)&&!links[r.id]&&names.has(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(x.amount*100)));
    if(candidates.length!==1)continue;
    const r=candidates[0], reverse=actual.filter(({a:other,x:sample}:any)=>!usedBank.has(other.id)&&r.kind===other.kind&&[unifiedName(other.name),unifiedName(sample.bankText)].filter(Boolean).includes(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(sample.amount*100)));
    if(reverse.length===1)pair(r,a);
@@ -913,8 +918,8 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string,current
   // otherwise the automatic estimate is used only once.
   for(const a of forecast){
    if(a.actual!==null)continue;
-   const explicit=list.filter(r=>!paired.has(r.id)&&links[r.id]===a.id);
-   const names=list.filter(r=>!paired.has(r.id)&&!links[r.id]&&r.recurring&&r.kind===a.kind&&unifiedName(r.name)===unifiedName(a.name));
+   const explicit=list.filter(r=>!paired.has(r.id)&&canMatchManualEstimate(r,a,links)&&links[r.id]===a.id);
+   const names=list.filter(r=>!paired.has(r.id)&&canMatchManualEstimate(r,a,links)&&!links[r.id]&&r.recurring&&unifiedName(r.name)===unifiedName(a.name));
    const candidates=explicit.length?explicit:names;
    if(candidates.length===1&&forecast.filter(z=>z.id!==a.id&&z.kind===a.kind&&unifiedName(z.name)===unifiedName(a.name)).length===0){
     const r=candidates[0];pair(r,a);
@@ -1226,7 +1231,7 @@ function refundMatches(state,rows,ledger){
  const internal=internalKeySet(state),financing=financingKeys(state),fixed=new Set((state.agreements||[]).flatMap(a=>(a.samples||[]).map(x=>x.key)));
  const imported=new Map((ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>[r.fingerprint,r]));
  const rule=r=>(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
- const eligible=r=>!r.sharedBoundary&&!r.transfer&&!r.possibleInternal&&!internal.has(r.id)&&!financing.has(r.id)&&!fixed.has(r.id)&&(rule(r)!=="Ikke forbrug"||imported.get(r.id)?.fromSpending)&&r.merchantId&&r.accountId;
+ const eligible=r=>!r.sharedBoundary&&!r.transfer&&!r.possibleInternal&&!internal.has(r.id)&&!financing.has(r.id)&&(!fixed.has(r.id)||imported.get(r.id)?.fromSpending)&&(rule(r)!=="Ikke forbrug"||imported.get(r.id)?.fromSpending)&&r.merchantId&&r.accountId;
  const buys=new Map(),remaining=new Map(),links=new Map(),uncertain=[];
  rows=[...new Map(rows.map(r=>[r.id,r])).values()];
  for(const r of rows)if(r.amount>0&&eligible(r)&&(!imported.has(r.id)||imported.get(r.id).fromSpending)){
@@ -1311,7 +1316,8 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
  for(const a of state.agreements||[])if(a.method!=="net")for(const x of a.samples||[])if(!keys.has(x.key))fixed.set(x.key,a.kind);
  for(const a of state.agreements||[])if(a.method==="net")for(const x of a.samples||[])if(!keys.has(x.key))fixed.set(x.key,"income");
  for(const r of ledger.rows||[])if(r.confirmed&&r.fingerprint&&!keys.has(r.fingerprint))manual.set(r.fingerprint,r.kind);
- const kindOf=r=>fixed.get(r.id)||manual.get(r.id);
+ const moved=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fromSpending&&r.fingerprint).map(r=>r.fingerprint));
+ const kindOf=r=>moved.has(r.id)?manual.get(r.id):fixed.get(r.id)||manual.get(r.id);
  const category=r=>(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
  const linked=analysis?.links||new Map();
  const rowsByPeriod=new Map(periods.map(p=>[p.month,{...p,income:0,expense:0,savings:0,spending:0,otherCredits:0,otherDebits:0,rawMovement:0,internalMovement:0,financingMovement:0,refundTiming:0,count:0}]));
@@ -1438,9 +1444,10 @@ function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
 function cashInputs(state,rows,range,bank,coverage){
  if(!bank?.enabled||bank.bookedTotal==null||!bank.fetchedAt)return null;
  const fetch=state.lastFetch;
- if(!fetch||fetch.requestedFrom>range.from||fetch.to!==range.to||!coverage.length||coverage.some(p=>p.checkedThrough!==range.to)||coverage.length!==monthIndex(range.to)-monthIndex(range.from)+1)return null;
+ if(!fetch||fetch.requestedFrom>range.from||fetch.to!==range.to||!coversSpendingRange(coverage,range.from,range.to,monthAt,monthIndex,cycleDay))return null;
  if(bank.accounts.some(a=>a.booked?.date!==range.to))return null;
  const ids=new Set(bank.accounts.map(a=>a.id));
+ if(!ids.size||ids.size!==bank.accounts.length||bank.accounts.length!==bank.expectedCount)return null;
  const excluded=excludedAccountIds(state);
  const tx=[...new Map(rows.filter(r=>r.date>=range.from&&r.date<=range.to&&!excluded.has(r.accountId)).map(r=>[r.id,r])).values()];
  if(tx.some(r=>!ids.has(r.accountId)))return null;
