@@ -67,12 +67,98 @@ async function owner(req:Request){
  return u.id;
 }
 async function eb(path:string,method="GET",body?:unknown){
- const token=await jwt();const step=path.startsWith("/aspsps")?"BANK_LIST":path==="/auth"?"BANK_AUTH":"BANK_SESSION";
+ const token=await jwt();const step=path.startsWith("/aspsps")?"BANK_LIST":path==="/auth"?"BANK_AUTH":path.includes("/transactions?")?"BANK_IMPORT":"BANK_SESSION";
  let r:Response;
  try{r=await fetch(BASE+path,{method,headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(20000)});}catch{throw new SafeError(502,step+": Kunne ikke kontakte Enable Banking.");}
  if(!r.ok)throw new SafeError(r.status===429?429:502,step+": Enable Banking afviste forespørgslen ("+r.status+").");
  if(r.status===204)return null;try{const t=await r.text();return t?JSON.parse(t):null;}catch{throw new SafeError(502,step+": Ugyldigt svar fra Enable Banking.");}
 }
+
+function monthRange(m:unknown){
+ if(typeof m!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(m))throw new SafeError(400,"Vælg en gyldig måned.");
+ const end=new Date(m+"T00:00:00Z");end.setUTCMonth(end.getUTCMonth()+1);end.setUTCDate(0);
+ const today=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Copenhagen",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+ if(m>today)throw new SafeError(400,"Måneden er ikke begyndt.");
+ return {from:m,to:end.toISOString().slice(0,10)<today?end.toISOString().slice(0,10):today};
+}
+function normalized(t:any,accountHash:string,account:number,from:string,to:string){
+ if(t?.status!=="BOOK")return null;
+ const date=t.booking_date,ref=t.entry_reference,amt=t.transaction_amount?.amount,dir=t.credit_debit_indicator;
+ if(typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<from||date>to||typeof ref!=="string"||!ref.trim()||ref.length>2048||t.transaction_amount?.currency!=="DKK"||!["DBIT","CRDT"].includes(dir)||typeof amt!=="string"||!/^-?\d+(\.\d{1,2})?$/.test(amt))return false;
+ const n=Math.abs(Number(amt));if(!Number.isFinite(n)||n<=0||n>=1e9)return false;
+ const details=Array.isArray(t.remittance_information)?t.remittance_information.filter((x:any)=>typeof x==="string").join(" "):"";
+ const party=dir==="DBIT"?t.creditor?.name:t.debtor?.name;
+ const name=(details.trim()||(typeof party==="string"?party:"")||"Bankpostering").replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim().slice(0,150)||"Bankpostering";
+ return {key:hash(JSON.stringify([accountHash,ref])),date,amount:dir==="DBIT"?-n:n,name,account};
+}
+async function liveSession(u:string){
+ const status=await rpc("l2c_bank_status",{p_owner:u});
+ if(!status?.connected)throw new SafeError(409,"Forbind banken igen, før du importerer.");
+ const encrypted=await rpc("l2c_bank_session",{p_owner:u});
+ if(!encrypted)throw new SafeError(409,"Bankforbindelsen mangler.");
+ const session=unseal(encrypted);
+ if(!uuid(session.session_id)||!Array.isArray(session.accounts))throw new SafeError(503,"Bankforbindelsen kunne ikke læses.");
+ return session;
+}
+async function preview(u:string,m:unknown){
+ const {from,to}=monthRange(m);
+ const targets=await rpc("l2c_bank_import_targets",{p_owner:u,p_month:from});
+ const session=await liveSession(u);
+ const info=await eb("/sessions/"+session.session_id);
+ if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
+ const accounts=session.accounts.filter((a:any)=>uuid(a.uid));
+ if(!accounts.length||accounts.length>12)throw new SafeError(422,"Antal konti kan ikke håndteres i denne version.");
+ const candidates=new Map<string,any>(),ambiguous=new Set<string>();let skipped=0,unidentifiedAccounts=0,requestCount=0;
+ for(let i=0;i<accounts.length;i++){
+  const a=accounts[i];
+  const meta=Array.isArray(info.accounts_data)?info.accounts_data.find((x:any)=>x.uid===a.uid):null;
+  const accountHash=meta?.identification_hash;
+  if(typeof accountHash!=="string"||!accountHash){unidentifiedAccounts++;continue;}
+  let continuation:string|undefined;const pages=new Set<string>();
+  do{
+   if(++requestCount>32)throw new SafeError(422,"For mange bankposteringer til én hentning. Ingen er gemt.");
+   const qs=new URLSearchParams({date_from:from,date_to:to,transaction_status:"BOOK"});
+   if(continuation)qs.set("continuation_key",continuation);
+   const result=await eb("/accounts/"+a.uid+"/transactions?"+qs.toString());
+   if(!Array.isArray(result?.transactions))throw new SafeError(502,"Banken returnerede ikke en gyldig liste.");
+   for(const t of result.transactions){
+    const row=normalized(t,accountHash,i+1,from,to);
+    if(row===null)continue;if(row===false){skipped++;continue;}
+    const old=candidates.get(row.key);
+    if(old&&(old.date!==row.date||old.amount!==row.amount||old.name!==row.name))ambiguous.add(row.key);
+    else if(!old)candidates.set(row.key,row);
+    if(candidates.size>1800)throw new SafeError(422,"For mange posteringer til én hentning. Ingen er gemt.");
+   }
+   continuation=typeof result.continuation_key==="string"&&result.continuation_key?result.continuation_key:undefined;
+   if(continuation){if(pages.has(continuation))throw new SafeError(502,"Banken gentog en side. Ingen er gemt.");pages.add(continuation);}
+  }while(continuation);
+ }
+ for(const k of ambiguous)candidates.delete(k);
+ skipped+=ambiguous.size;
+ const all=[...candidates.values()];
+ const seen=new Set(await rpc("l2c_bank_import_seen",{p_owner:u,p_keys:all.map(t=>t.key)}));
+ // Use all fetched entries to identify possible cross-account transfers even when one side was already reviewed.
+ const group=new Map<string,any[]>();
+ for(const t of all){const k=t.date+"|"+Math.round(Math.abs(t.amount)*100);const a=group.get(k)||[];a.push(t);group.set(k,a);}
+ const rows=all.filter(t=>!seen.has(t.key)).map(t=>{
+  const others=(group.get(t.date+"|"+Math.round(Math.abs(t.amount)*100))||[]).filter(o=>o.account!==t.account&&o.amount===-t.amount);
+  const own=(group.get(t.date+"|"+Math.round(Math.abs(t.amount)*100))||[]).filter(o=>o.amount===t.amount);
+  const transfer=others.length===1&&own.length===1;
+  return {date:t.date,amount:t.amount,name:t.name,account:t.account,transfer,token:seal({type:"import-v1",owner:u,session:session.session_id,key:t.key,date:t.date,amount:t.amount,name:t.name,expires:Date.now()+30*60000})};
+ }).sort((a,b)=>a.date.localeCompare(b.date)||a.account-b.account||a.name.localeCompare(b.name));
+ return {rows,targets,skipped,unidentifiedAccounts,reviewed:seen.size};
+}
+async function applyImport(u:string,input:any){
+ const session=await liveSession(u);
+ if(typeof input.token!=="string"||input.token.length>4096)throw new SafeError(400,"Ugyldig postering.");
+ let t:any;try{t=unseal(input.token);}catch{throw new SafeError(400,"Ugyldig postering.");}
+ if(t.type!=="import-v1"||t.owner!==u||t.session!==session.session_id||!Number.isFinite(t.expires)||t.expires<Date.now())throw new SafeError(409,"Importoversigten er udløbet. Hent posteringerne igen.");
+ const decision=input.decision,kind=input.kind,target=input.target;
+ if(!["new","match","ignore"].includes(decision)||decision!=="ignore"&&!(t.amount>0?kind==="income":["expense","savings"].includes(kind))||decision==="match"&&!uuid(target))throw new SafeError(400,"Vælg en gyldig handling.");
+ const name=typeof input.name==="string"?input.name.trim().slice(0,150):t.name;
+ return await rpc("l2c_bank_import_apply",{p_owner:u,p_key:t.key,p_date:t.date,p_amount:t.amount,p_kind:decision==="ignore"?null:kind,p_name:name,p_decision:decision,p_target:decision==="match"?target:null});
+}
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers});
  if(req.method==="GET"){
@@ -95,6 +181,8 @@ Deno.serve(async(req:Request)=>{
   checkConfig();const u=await owner(req);
   const input=await req.json();const action=input?.action;
   if(action==="status")return json(await rpc("l2c_bank_status",{p_owner:u}));
+  if(action==="preview")return json(await preview(u,input.month));
+  if(action==="apply_import")return json(await applyImport(u,input));
   if(action==="start"){
    const prior=await rpc("l2c_bank_status",{p_owner:u});if(prior.has_session)throw new SafeError(409,"Afbryd den gamle forbindelse først.");
    const data=await eb("/aspsps?country=DK&psu_type=personal");
