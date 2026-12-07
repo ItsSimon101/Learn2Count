@@ -219,14 +219,19 @@ function internalAccountTokens(a){
 function transferClue(r){
  return /\b(?:overførsel|overfoersel|overforsel|kontooverførsel|kontooverfoersel|internal transfer|credit transfer|own account|egne konti|egen konto|mellem konti|budgetkonto|betalingskonto|opsparingskonto|book transfer|account transfer|xfer|book)\b/i.test([r.description,r.bankText,r.name,r.transferCode].filter(Boolean).join(" "));
 }
+function clearPurchase(r){
+ if(r.internalExact)return false;
+ const cat=r.category||"";
+ return (!!cat&&!["Øvrigt","Ikke forbrug"].includes(cat))||/\b(?:kortkøb|kortkoeb|kortbetaling|visa|mastercard|card purchase|card payment|pos purchase)\b/i.test([r.description,r.bankText,r.name].filter(Boolean).join(" "));
+}
 function detectInternal(rows){
  const buckets=new Map(),edges=new Map();
  const account=r=>r.accountId||r.account;
  const signed=r=>Math.round(Number(r.amount)*100);
  const day=r=>Math.round(Date.parse(r.date+"T00:00:00Z")/86400000);
  for(const r of rows){
-  r.transfer=!!r.transfer||!!r.internalExact;
-  r.possibleInternal=!!r.possibleInternal&&!r.transfer;
+  r.transfer=!!r.internalExact||(!clearPurchase(r)&&!!r.transfer);
+  r.possibleInternal=false;
   if(!account(r)||!signed(r)||!Number.isFinite(day(r)))continue;
   const k=Math.abs(signed(r));if(!buckets.has(k))buckets.set(k,[]);buckets.get(k).push(r);
  }
@@ -237,17 +242,17 @@ function detectInternal(rows){
    if(!r.internalExact||!r.targetAccountId)continue;
    const candidates=[];
    for(let delta=-3;delta<=3;delta++)for(const p of byDay.get(day(r)+delta)||[]){
-    if(p===r||p.transfer||p.externalExact||account(p)!==r.targetAccountId||signed(p)!==-signed(r))continue;
+    if(p===r||p.transfer||p.externalExact||clearPurchase(p)||account(p)!==r.targetAccountId||signed(p)!==-signed(r))continue;
     candidates.push(p);
    }
    if(candidates.length===1){candidates[0].transfer=true;candidates[0].possibleInternal=false;}
    else for(const p of candidates)p.possibleInternal=true;
   }
   for(const r of list){
-   if(r.transfer||r.externalExact)continue;
+   if(r.transfer||r.externalExact||clearPurchase(r))continue;
    const candidates=[];
    for(let delta=-3;delta<=3;delta++)for(const p of byDay.get(day(r)+delta)||[]){
-    if(p===r||p.transfer||p.externalExact||account(p)===account(r)||signed(p)!==-signed(r))continue;
+    if(p===r||p.transfer||p.externalExact||clearPurchase(p)||account(p)===account(r)||signed(p)!==-signed(r))continue;
     if(delta===0||transferClue(r)||transferClue(p))candidates.push(p);
    }
    edges.set(r,candidates);
@@ -265,7 +270,7 @@ function internalKeySet(state){return new Set(state.internalTransferKeys||[]);}
 function rememberInternal(state,rows){
  const keys=internalKeySet(state);
  for(const r of rows){const key=r.id||r.key;if(!key)continue;
-  if(r.externalExact&&!r.internalExact)keys.delete(key);
+  if((r.externalExact||clearPurchase(r))&&!r.internalExact)keys.delete(key);
   else if(r.transfer||r.possibleInternal)keys.add(key);
  }
  // Store only opaque transaction fingerprints, not account numbers.
@@ -403,7 +408,7 @@ async function collectBudget(u:string,months:number){
   }while(continuation);
  }
  for(const k of ambiguous)records.delete(k);
- const all=detectInternal([...records.values()]);
+ const all=detectInternal([...records.values()].map(r=>({...r,category:spendMerchant(r).category})));
  if(unidentified===accounts.length)throw new SafeError(422,"Ingen konti har sikker kontoidentifikation.");
  const dates=all.map(x=>x.date).sort();
  const balanceData=await collectBalances(session,info,today);
@@ -777,6 +782,51 @@ function spendView(state:any,rows:any[],ledger:any,range:any){
  return {rows:out.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)),accounts:[...accounts].map(([id,n])=>({id,name:"Konto "+n}))};
 }
 
+
+function cashInputs(state,rows,range,bank,coverage){
+ if(!bank?.enabled||bank.bookedTotal==null||!bank.fetchedAt)return null;
+ const fetch=state.lastFetch;
+ if(!fetch||fetch.requestedFrom>range.from||fetch.to!==range.to||!coverage.length||coverage.some(p=>p.checkedThrough!==range.to)||coverage.length!==monthIndex(range.to)-monthIndex(range.from)+1)return null;
+ if(bank.accounts.some(a=>a.booked?.date!==range.to))return null;
+ const ids=new Set(bank.accounts.map(a=>a.id));
+ const tx=[...new Map(rows.filter(r=>r.date>=range.from&&r.date<=range.to).map(r=>[r.id,r])).values()];
+ if(tx.some(r=>!ids.has(r.accountId)))return null;
+ const movement=tx.reduce((n,r)=>n-Math.round(r.amount*100),0);
+ return {movement,tx,complete:!fetch.skipped&&!fetch.unidentified,accounts:[...ids].sort().join("|")};
+}
+function cashBudget(state,rows,range,bank,coverage,combined,b,view){
+ const data=cashInputs(state,rows,range,bank,coverage);
+ if(!data)return {ready:false,reason:"Saldo og posteringer dækker ikke sikkert samme periode."};
+ const {movement,tx,complete,accounts}=data,booked=Math.round(bank.bookedTotal*100),base=state.cashBaseline,snap=state.bankBalances;
+ let opening=booked-movement,independent=false,reason="Startsaldo er beregnet fra første kendte banksaldo.";
+ if(complete&&base&&base.sessionTag===snap?.sessionTag&&base.accounts===accounts&&base.from===range.from&&base.through<=range.to&&base.complete){
+  const current=new Map(tx.map(r=>[r.id,r]));
+  const valid=Array.isArray(base.entries)&&base.entries.every(r=>{const x=current.get(r.id);return x&&x.date===r.date&&Math.round(x.amount*100)===r.amount;});
+  if(valid){
+   opening=base.opening;independent=base.fetchedAt!==bank.fetchedAt;
+   reason=independent?"Beregnet fra tidligere banksaldo og efterfølgende bogførte bevægelser.":"Første kontrolsaldo er gemt; næste synkronisering giver en uafhængig kontrol.";
+  }else reason="Tidligere posteringer er ændret eller mangler; afstemningen er foreløbig.";
+ }
+ const actual=opening+movement,difference=booked-actual;
+ const pending={income:0,expense:0,savings:0};
+ for(const a of combined.rows||[])if(a.actual===null&&a.method!=="net"&&["income","expense","savings"].includes(a.kind))pending[a.kind]+=Math.round(a.expected*100);
+ for(const r of combined.manual||[])if(!r.matched&&!r.confirmed&&["income","expense","savings"].includes(r.kind))pending[r.kind]+=Math.round(r.amount*100);
+ const forecast=actual+pending.income-pending.expense-pending.savings;
+ return {ready:complete,actual:actual/100,booked:booked/100,opening:opening/100,movement:movement/100,difference:difference/100,independent,reason,pending:{income:pending.income/100,expense:pending.expense/100,savings:pending.savings/100},forecast:forecast/100,from:range.from,to:range.to};
+}
+async function seedCashBaseline(u,state){
+ if(!state.spendingEnabled||!state.bankBalances?.fetchedAt||!state.lastFetch?.to)return;
+ const date=state.lastFetch.to,info=cycleInfo(internalClean(state,{rows:[]}).state,date);
+ const range={from:info.ready?info.periods.at(-1).from:monthAt(monthIndex(date)),to:date};
+ const snap=state.bankBalances,bank=balanceSummary(state,{allowed:true,tag:snap.sessionTag},true);
+ if(state.cashBaseline?.from===range.from&&state.cashBaseline?.sessionTag===snap.sessionTag&&state.cashBaseline?.complete)return;
+ const blocks=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(range.from)),p_to:monthAt(monthIndex(range.to))});
+ const decoded=(blocks||[]).map(p=>({...unseal(p.state),month:p.month}));
+ const data=cashInputs(state,decoded.flatMap(p=>p.rows||[]),range,bank,decoded);
+ if(!data?.complete||data.tx.length>5000)return;
+ state.cashBaseline={from:range.from,through:range.to,sessionTag:snap.sessionTag,accounts:data.accounts,complete:true,fetchedAt:snap.fetchedAt,opening:Math.round(bank.bookedTotal*100)-data.movement,entries:data.tx.map(r=>({id:r.id,date:r.date,amount:Math.round(r.amount*100)}))};
+}
+
 function budgetBalanceBridge(state,ledger,rows,view,b,range,bank,coverage){
  if(!b||!bank?.enabled||bank.bookedTotal==null||!bank.fetchedAt)return null;
  const fetch=state.lastFetch;
@@ -867,7 +917,8 @@ async function spendingAction(u:string,input:any){
  const view=spendView(d.state,rows,ledger,range);
  const bank=balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected);
  const reconciliation=range.to===today&&(activePeriod||sameMonth)?budgetBalanceBridge(d.state,ledger,rows,view,b,range,bank,decoded):null;
- return {enabled:true,connected:!!conn.connected,...view,reconciliation,comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+ const cash=range.to===today&&(activePeriod||sameMonth)&&b&&bank?.enabled?cashBudget(d.state,rows,range,bank,decoded,combined,b,view):null;
+ return {enabled:true,connected:!!conn.connected,...view,reconciliation,cash,comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
 async function budgetSync(u:string,months:number,automatic=false){
@@ -875,6 +926,7 @@ async function budgetSync(u:string,months:number,automatic=false){
  if(automatic&&d.state.lastSync&&Date.now()-Date.parse(d.state.lastSync)<20*3600000)return null;
  const before=new Set(d.state.suggestions.map((a:any)=>a.id));
  const hadText=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText).map((r:any)=>r.key)));
+ await seedCashBaseline(u,d.state);
  const result=await collectBudget(u,months);
  if(!result.all.length){if(result.balanceData){updateBalances(d.state,result);await budgetSave(u,d);return d;}throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");}
  if(d.state.spendingEnabled&&d.state.internalVersion!==2){const archive=await netArchive(u,d.state);rememberInternal(d.state,detectInternal(archive));}
