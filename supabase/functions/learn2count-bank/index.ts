@@ -107,8 +107,8 @@ async function preview(u:string,m:unknown){
  const info=await eb("/sessions/"+session.session_id);
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
  const accounts=session.accounts.filter((a:any)=>uuid(a.uid));
- const accountTokens=new Map();
- for(const a of accounts){const meta=info.accounts_data?.find((x:any)=>x.uid===a.uid);for(const token of internalAccountTokens(meta?.account_id))accountTokens.set(token,a.uid);}
+ const accountTokens=new Map(),typesByUid=new Map(),accountIds=new Map();
+ for(const a of accounts){const meta=info.accounts_data?.find((x:any)=>x.uid===a.uid),tokens=internalAccountTokens(meta?.account_id);typesByUid.set(a.uid,new Set(tokens.map(k=>k.split(":")[0])));if(meta?.identification_hash)accountIds.set(a.uid,hash("spend-account:"+meta.identification_hash));for(const token of tokens)accountTokens.set(token,a.uid);}
  if(!accounts.length||accounts.length>12)throw new SafeError(422,"Antal konti kan ikke håndteres i denne version.");
  const candidates=new Map<string,any>(),ambiguous=new Set<string>();let skipped=0,unidentifiedAccounts=0,requestCount=0;
  for(let i=0;i<accounts.length;i++){
@@ -208,12 +208,12 @@ function internalAccountTokens(a){
  const tokens=new Set();
  const iban=typeof a?.iban==="string"?a.iban.replace(/\s+/g,"").toUpperCase():"";
  if(/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)){
-  tokens.add(hash("internal-iban:"+iban));
+  tokens.add("iban:"+hash("internal-iban:"+iban));
   // Danish IBAN contains the four-digit registration number and ten-digit account number.
-  if(/^DK\d{16}$/.test(iban))tokens.add(hash("internal-dk:"+iban.slice(4)));
+  if(/^DK\d{16}$/.test(iban))tokens.add("dk:"+hash("internal-dk:"+iban.slice(4)));
  }
  const bban=typeof a?.bban==="string"?a.bban.replace(/[\s-]/g,""):"";
- if(/^\d{14}$/.test(bban))tokens.add(hash("internal-dk:"+bban));
+ if(/^\d{14}$/.test(bban))tokens.add("dk:"+hash("internal-dk:"+bban));
  return [...tokens];
 }
 function transferClue(r){
@@ -232,6 +232,17 @@ function detectInternal(rows){
  }
  for(const list of buckets.values()){
   const byDay=new Map();for(const r of list){const k=day(r);if(!byDay.has(k))byDay.set(k,[]);byDay.get(k).push(r);}
+  // Match a known internal leg to its counterpart, even if the other leg has no account identifier.
+  for(const r of list){
+   if(!r.internalExact||!r.targetAccountId)continue;
+   const candidates=[];
+   for(let delta=-3;delta<=3;delta++)for(const p of byDay.get(day(r)+delta)||[]){
+    if(p===r||p.transfer||p.externalExact||account(p)!==r.targetAccountId||signed(p)!==-signed(r))continue;
+    candidates.push(p);
+   }
+   if(candidates.length===1){candidates[0].transfer=true;candidates[0].possibleInternal=false;}
+   else for(const p of candidates)p.possibleInternal=true;
+  }
   for(const r of list){
    if(r.transfer||r.externalExact)continue;
    const candidates=[];
@@ -254,8 +265,8 @@ function internalKeySet(state){return new Set(state.internalTransferKeys||[]);}
 function rememberInternal(state,rows){
  const keys=internalKeySet(state);
  for(const r of rows){const key=r.id||r.key;if(!key)continue;
-  if(r.transfer||r.possibleInternal)keys.add(key);
-  else if(r.externalExact)keys.delete(key);
+  if(r.externalExact&&!r.internalExact)keys.delete(key);
+  else if(r.transfer||r.possibleInternal)keys.add(key);
  }
  // Store only opaque transaction fingerprints, not account numbers.
  state.internalTransferKeys=[...keys];
@@ -271,7 +282,7 @@ function internalClean(state,ledger){
  return {state:{...state,agreements,suggestions},ledger:{...ledger,rows}};
 }
 async function refreshStoredInternal(u,state){
- if(!state.spendingEnabled)return;
+ if(!state.spendingEnabled||state.internalVersion===2)return;
  const rows=await netArchive(u,state);
  rememberInternal(state,detectInternal(rows));
 }
@@ -299,11 +310,11 @@ async function collectBudget(u:string,months:number){
     const bankText=raw|| (typeof party==="string"?party:"");
     const cp=t.credit_debit_indicator==="DBIT"?t.creditor_account:t.debtor_account;
     const tokens=internalAccountTokens(cp),matched=tokens.map(k=>accountTokens.get(k)).filter(Boolean);
-    const internalExact=matched.some(uid=>uid!==a.uid);
+    const targetUid=matched.find(uid=>uid!==a.uid),internalExact=!!targetUid,targetAccountId=targetUid?accountIds.get(targetUid)||null:null;
     // Only a full counterparty account identifier outside a fully identified linked set can establish external status.
-    const allIdentified=accounts.every(z=>[...accountTokens.values()].includes(z.uid));
+    const allIdentified=accounts.every(z=>tokens.some(k=>typesByUid.get(z.uid)?.has(k.split(":")[0])));
     const externalExact=!!tokens.length&&allIdentified&&!matched.length;
-    const x={...r,ident,internalExact,externalExact,transferCode:budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" ")),accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
+    const x={...r,ident,internalExact,externalExact,targetAccountId,transferCode:budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" ")),accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
     if(old&&(old.date!==r.date||old.amount!==r.amount||old.name!==r.name))ambiguous.add(r.key);
     else if(!old)records.set(r.key,x);
     if(records.size>16000)throw new SafeError(422,"Historikken er for omfattende til én hentning.");
@@ -561,7 +572,7 @@ function spendMerchant(r:any){
  return {merchant:name.slice(0,150),merchantId:hash("merchant:"+ (p||cleaned||t)),category:generic};
 }
 function spendRecord(r:any){
- const m=spendMerchant(r);return {id:r.key,date:r.date,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,description:(r.bankText||r.name||"").slice(0,500),transfer:!!r.transfer,possibleInternal:!!r.possibleInternal,externalExact:!!r.externalExact,internalExact:!!r.internalExact,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
+ const m=spendMerchant(r);return {id:r.key,date:r.date,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,description:(r.bankText||r.name||"").slice(0,500),transfer:!!r.transfer,possibleInternal:!!r.possibleInternal,externalExact:!!r.externalExact,internalExact:!!r.internalExact,targetAccountId:r.targetAccountId||null,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
 }
 async function cacheSpending(u:string,d:any,result:any){
  const from=result.requestedFrom,to=monthAt(monthIndex(result.to));
@@ -748,7 +759,8 @@ async function budgetSync(u:string,months:number,automatic=false){
  const hadText=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText).map((r:any)=>r.key)));
  const result=await collectBudget(u,months);
  if(!result.all.length)throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");
- const internal=rememberInternal(d.state,result.all);
+ if(d.state.spendingEnabled&&d.state.internalVersion!==2){const archive=await netArchive(u,d.state);rememberInternal(d.state,detectInternal(archive));}
+ const internal=rememberInternal(d.state,result.all);d.state.internalVersion=2;
  const claimed=netRefresh(d.state,result.all.map(spendRecord));
  d.state=mergeBudget(d.state,{...result,all:result.all.filter(r=>!claimed.has(r.key)&&!r.possibleInternal&&(!internal.has(r.key)||r.amount<0&&r.transfer))});
  // Coverage must reflect the complete fetch, not the filtered agreement analysis.
