@@ -283,7 +283,7 @@ function internalClean(state,ledger){
  const agreements=(state.agreements||[]).map(a=>a.kind==="savings"?a:{...a,samples:(a.samples||[]).filter(r=>!keys.has(r.key))});
  const suggestions=(state.suggestions||[]).filter(a=>a.kind==="savings"||!(a.samples||[]).some(r=>keys.has(r.key)));
  // Keep explicitly entered manual items; imported internal transfers are not fresh income or expenses.
- const rows=(ledger.rows||[]).filter(r=>r.kind==="savings"||!r.fingerprint||!keys.has(r.fingerprint));
+ const rows=(ledger.rows||[]).filter(r=>r.fromSpending||r.kind==="savings"||!r.fingerprint||!keys.has(r.fingerprint));
  return {state:{...state,agreements,suggestions},ledger:{...ledger,rows}};
 }
 async function refreshStoredInternal(u,state){
@@ -528,8 +528,8 @@ function cycleProject(state,ledger,info,receiptDates=new Map()){
   return {...a,anchor,samples:projected,uncertain};
  });
  const rows=(ledger.rows||[]).map(r=>{
-  const date=r.fingerprint?receiptDates.get(r.fingerprint):null;
-  const m=r.fingerprint&&(keyMonths.get(r.fingerprint)||(date?cyclePeriod(info,date)?.month:null));
+  const date=r.bookingDate||(r.fingerprint?receiptDates.get(r.fingerprint):null);
+  const m=r.fingerprint&&(r.fromSpending?(date?cyclePeriod(info,date)?.month:null):keyMonths.get(r.fingerprint)||(date?cyclePeriod(info,date)?.month:null));
   return {...r,month:m||r.month};
  }).filter(r=>info.periods.some(p=>p.month===r.month));
  return {state:{...state,agreements},ledger:{...ledger,months:info.periods.map(p=>p.month),rows}};
@@ -548,6 +548,8 @@ async function cycleReceipts(u,ledger,info){
 }
 function cycleResult(state,ledger,m,today,receiptDates=new Map()){
  const filtered=internalClean(state,ledger);state=filtered.state;ledger=filtered.ledger;
+ const moved=new Set((ledger.rows||[]).filter(r=>r.fromSpending&&r.confirmed&&r.fingerprint).map(r=>r.fingerprint));
+ state={...state,agreements:(state.agreements||[]).map(a=>({...a,samples:(a.samples||[]).filter(r=>!moved.has(r.key))}))};
  const info=cycleInfo(state,today),selected=cycleSelect(info,m,today),claimed=netKeys(state);
  const clean={...state,agreements:(state.agreements||[]).map(a=>a.method==="net"?a:{...a,samples:(a.samples||[]).filter(r=>!claimed.has(r.key))})};
  const p=cycleProject(clean,ledger,info,receiptDates),n=netProjection(p.state,p.ledger,info,today);
@@ -597,7 +599,7 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string,current
   for(const {a,x} of actual){
    if(usedBank.has(a.id))continue;
    const names=new Set([unifiedName(a.name),unifiedName(x.bankText)].filter(Boolean));
-   const candidates=list.filter(r=>!paired.has(r.id)&&!links[r.id]&&r.kind===a.kind&&names.has(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(x.amount*100)));
+   const candidates=list.filter(r=>!paired.has(r.id)&&!r.fromSpending&&!links[r.id]&&r.kind===a.kind&&names.has(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(x.amount*100)));
    if(candidates.length!==1)continue;
    const r=candidates[0], reverse=actual.filter(({a:other,x:sample}:any)=>!usedBank.has(other.id)&&r.kind===other.kind&&[unifiedName(other.name),unifiedName(sample.bankText)].filter(Boolean).includes(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(sample.amount*100)));
    if(reverse.length===1)pair(r,a);
@@ -620,20 +622,22 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string,current
    if(paired.has(r.id))continue;
    if(m<=now){if(r.confirmed)add(b,r.kind,Number(r.amount));else b.pending++;}
    if(m===selected)add(projections,r.kind,Number(r.amount));
-   if(links[r.id]!=="separate"&&(actual.some(({a,x}:any)=>a.kind===r.kind&&Math.round(x.amount*100)===Math.round(Number(r.amount)*100))||forecast.some(a=>a.kind===r.kind&&Math.round((a.actual??a.expected)*100)===Math.round(Number(r.amount)*100))))collisions.add(r.id);
+   if(!r.fromSpending&&links[r.id]!=="separate"&&(actual.some(({a,x}:any)=>a.kind===r.kind&&Math.round(x.amount*100)===Math.round(Number(r.amount)*100))||forecast.some(a=>a.kind===r.kind&&Math.round((a.actual??a.expected)*100)===Math.round(Number(r.amount)*100))))collisions.add(r.id);
   }
   if(m===selected)for(const a of forecast)add(projections,a.kind,a.actual??a.expected);
  }
  const history=[...months.values()].filter(b=>b.month<=now).sort((a,b)=>b.month.localeCompare(a.month)).map(b=>({...b,income:b.income/100,expense:b.expense/100,savings:b.savings/100}));
- const selectedManual=manual.filter(r=>r.month===selected).map(r=>({id:r.id,name:r.name,kind:r.kind,amount:Number(r.amount),confirmed:r.confirmed,recurring:r.recurring,matched:matched.get(r.id)??null,possibleDuplicate:collisions.has(r.id),explicit:links[r.id]??null}));
+ const selectedManual=manual.filter(r=>r.month===selected).map(r=>({id:r.id,name:r.name,kind:r.kind,amount:Number(r.amount),confirmed:r.confirmed,recurring:r.recurring,fromSpending:!!r.fromSpending,bookingDate:r.bookingDate||null,matched:matched.get(r.id)??null,possibleDuplicate:collisions.has(r.id),explicit:links[r.id]??null}));
  return {rows:bankRows,history,manual:selectedManual,projection:{income:projections.income/100,expense:projections.expense/100,savings:projections.savings/100},matchedCount:matched.size,possibleDuplicates:collisions.size};
 }
 async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  await refreshStoredInternal(u,d.state);
  const filtered=internalClean(d.state,{rows:[]}),clean={...d,state:filtered.state};
  const today=budgetToday(),info=cycleInfo(clean.state,today),selected=cycleSelect(info,m,today);
- const view=budgetView(clean,selected,connected);
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+ const moved=new Set((ledger.rows||[]).filter(r=>r.fromSpending&&r.confirmed).map(r=>r.fingerprint));
+ clean.state={...clean.state,suggestions:(clean.state.suggestions||[]).filter(a=>!a.samples.some(r=>moved.has(r.key)))};
+ const view=budgetView(clean,selected,connected);
  return {...view,...cycleResult(d.state,ledger,selected,today,await cycleReceipts(u,ledger,info)),bankBalances:balanceSummary(d.state,await balanceSessionTag(u,connected),connected)};
 }
 
@@ -768,12 +772,13 @@ function spendView(state:any,rows:any[],ledger:any,range:any){
  const internal=internalKeySet(state);
  const fixed=new Set((state.agreements||[]).flatMap((a:any)=>(a.samples||[]).map((r:any)=>r.key)));
  const receipts=new Set((ledger.rows||[]).filter((r:any)=>r.confirmed&&r.fingerprint).map((r:any)=>r.fingerprint));
+ const moved=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fromSpending&&r.fingerprint).map(r=>r.fingerprint));
  const rules=state.spendRules||{},overrides=state.spendOverrides||{};
  const accounts=new Map<string,number>(),seen=new Set<string>(),out=[];
  const merchantPurchases=new Set(rows.filter(r=>r.amount>0&&!r.transfer&&!fixed.has(r.id)).map(r=>r.merchantId));
  for(const r of rows){
   if(seen.has(r.id)||r.date<range.from||r.date>range.to)continue;seen.add(r.id);accounts.set(r.accountId,r.account);
-  if(fixed.has(r.id))continue;
+  if(fixed.has(r.id)||moved.has(r.id))continue;
   const cat=overrides[r.id]||rules[r.merchantId]||r.category;
   const excluded=cat==="Ikke forbrug"||r.transfer||r.possibleInternal||internal.has(r.id);
   if(r.amount<0&&!(r.refund&&merchantPurchases.has(r.merchantId)))continue;
@@ -882,8 +887,18 @@ async function spendingAction(u:string,input:any){
  const cache=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(range.from)),p_to:monthAt(monthIndex(range.to))});
  const decoded=(cache||[]).map((p:any)=>({...unseal(p.state),month:p.month,updated:p.updated}));
  const rows=detectInternal(decoded.flatMap((p:any)=>p.rows||[]));rememberInternal(d.state,rows);
- const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
- if(action==="spend_category"){
+ let ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+ if(action==="spend_move"){
+  if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
+  const r=rows.find(x=>x.id===input.id&&x.date>=range.from&&x.date<=range.to);
+  if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.transfer||r.possibleInternal||internalKeySet(d.state).has(r.id))throw new SafeError(400,"Vælg en bogført udgift, ikke en intern overførsel.");
+  if(d.state.agreements.some(a=>a.samples.some(x=>x.key===r.id)))throw new SafeError(409,"Udgiften er allerede en fast aftale.");
+  const name=String(r.merchant||r.description||"Enkeltudgift").trim().slice(0,150)||"Enkeltudgift";
+  const saved=await rpc("l2c_spend_move",{p_owner:u,p_key:r.id,p_date:r.date,p_amount:r.amount,p_name:name});
+  if(saved.result==="previously_reviewed")throw new SafeError(409,"Posteringen er tidligere importeret. Kontrollér budgettet.");
+  if(!["saved","already"].includes(saved.result))throw new SafeError(409,"Udgiften kunne ikke flyttes.");
+  ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+ }else if(action==="spend_category"){
   const r=rows.find((x:any)=>x.id===input.id);
   if(!r||!spendCategories.includes(input.category))throw new SafeError(400,"Vælg en gyldig kategori.");
   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
@@ -931,7 +946,9 @@ async function budgetSync(u:string,months:number,automatic=false){
  if(!result.all.length){if(result.balanceData){updateBalances(d.state,result);await budgetSave(u,d);return d;}throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");}
  if(d.state.spendingEnabled&&d.state.internalVersion!==2){const archive=await netArchive(u,d.state);rememberInternal(d.state,detectInternal(archive));}
  const internal=rememberInternal(d.state,result.all);d.state.internalVersion=2;
- const claimed=netRefresh(d.state,result.all.map(spendRecord));
+ const ledger=await rpc("l2c_budget_ledger",{p_owner:u}),moved=new Set((ledger.rows||[]).filter(r=>r.fromSpending&&r.confirmed).map(r=>r.fingerprint));
+ const claimed=netRefresh(d.state,result.all.filter(r=>!moved.has(r.key)).map(spendRecord));
+ for(const key of moved)claimed.add(key);
  d.state=mergeBudget(d.state,{...result,all:result.all.filter(r=>!claimed.has(r.key)&&!r.possibleInternal&&(!internal.has(r.key)||r.amount<0&&r.transfer))});
  // Coverage must reflect the complete fetch, not the filtered agreement analysis.
  d.state.lastFetch.count=result.all.length;
@@ -945,6 +962,12 @@ async function budgetSync(u:string,months:number,automatic=false){
 }
 async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
+ if(action==="budget_unmove"){
+  if(!uuid(input.id))throw new SafeError(400,"Ugyldig udgift.");
+  const d=await budgetRead(u);
+  if(!await rpc("l2c_spend_unmove",{p_owner:u,p_id:input.id}))throw new SafeError(404,"Udgiften findes ikke længere.");
+  return await unifiedView(u,d,input.month,!!conn.connected);
+ }
  if(action==="budget_sync"){
   const months=[3,6,12].includes(input.months)?input.months:12;
   const d=await budgetSync(u,months);return await unifiedView(u,d,input.month,true);
