@@ -258,11 +258,11 @@ function mergeBudget(state:any,result:any){
   const id=set?.size===1?[...set][0]:set&&set.size>1?r.ident.legacyId:r.ident.id;
   const a=by.get(id)||[];a.push(r);by.set(id,a);
  }
- const minimum=monthAt(monthIndex(result.to)-23);
  for(const a of state.agreements){
+  if(!a.active){const fresh=new Map(result.all.map((r:any)=>[r.key,r]));a.samples=a.samples.map((r:any)=>{const x:any=fresh.get(r.key);return x?budgetSample(x):r;});continue;}
   const rows=by.get(a.id)||[],byMonth=new Map<number,any[]>();
   for(const r of rows){const m=monthIndex(r.date);if(((m-a.anchor)%a.cadence+a.cadence)%a.cadence!==0||r.transfer&&a.kind!=="savings")continue;const arr=byMonth.get(m)||[];arr.push(r);byMonth.set(m,arr);}
-  const samples=new Map(a.samples.filter((r:any)=>r.date>=minimum).map((r:any)=>[monthIndex(r.date),r]));
+  const samples=new Map(a.samples.map((r:any)=>[monthIndex(r.date),r]));
   a.uncertain=(a.uncertain||[]).filter((m:string)=>m<result.requestedFrom);
   for(const [m,rs] of byMonth){if(rs.length!==1){a.uncertain.push(monthAt(m));continue;}const r=rs[0],old:any=samples.get(m);
    if(old&&old.key!==r.key){a.uncertain.push(monthAt(m));continue;}
@@ -353,7 +353,7 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string){
   for(const {a,x} of actual){
    if(usedBank.has(a.id))continue;
    const names=new Set([unifiedName(a.name),unifiedName(x.bankText)].filter(Boolean));
-   const candidates=list.filter(r=>!paired.has(r.id)&&r.kind===a.kind&&names.has(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(x.amount*100)));
+   const candidates=list.filter(r=>!paired.has(r.id)&&!links[r.id]&&r.kind===a.kind&&names.has(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(x.amount*100)));
    if(candidates.length!==1)continue;
    const r=candidates[0], reverse=actual.filter(({a:other,x:sample}:any)=>!usedBank.has(other.id)&&r.kind===other.kind&&[unifiedName(other.name),unifiedName(sample.bankText)].filter(Boolean).includes(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(sample.amount*100)));
    if(reverse.length===1)pair(r,a);
@@ -365,7 +365,7 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string){
   for(const a of forecast){
    if(a.actual!==null)continue;
    const explicit=list.filter(r=>!paired.has(r.id)&&links[r.id]===a.id);
-   const names=list.filter(r=>!paired.has(r.id)&&r.recurring&&r.kind===a.kind&&unifiedName(r.name)===unifiedName(a.name));
+   const names=list.filter(r=>!paired.has(r.id)&&!links[r.id]&&r.recurring&&r.kind===a.kind&&unifiedName(r.name)===unifiedName(a.name));
    const candidates=explicit.length?explicit:names;
    if(candidates.length===1&&forecast.filter(z=>z.id!==a.id&&z.kind===a.kind&&unifiedName(z.name)===unifiedName(a.name)).length===0){
     const r=candidates[0];pair(r,a);
@@ -376,7 +376,7 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string){
    if(paired.has(r.id))continue;
    if(m<=now){if(r.confirmed)add(b,r.kind,Number(r.amount));else b.pending++;}
    if(m===selected)add(projections,r.kind,Number(r.amount));
-   if(actual.some(({a,x}:any)=>a.kind===r.kind&&Math.round(x.amount*100)===Math.round(Number(r.amount)*100))||forecast.some(a=>a.kind===r.kind&&Math.round((a.actual??a.expected)*100)===Math.round(Number(r.amount)*100)))collisions.add(r.id);
+   if(links[r.id]!=="separate"&&(actual.some(({a,x}:any)=>a.kind===r.kind&&Math.round(x.amount*100)===Math.round(Number(r.amount)*100))||forecast.some(a=>a.kind===r.kind&&Math.round((a.actual??a.expected)*100)===Math.round(Number(r.amount)*100))))collisions.add(r.id);
   }
   if(m===selected)for(const a of forecast)add(projections,a.kind,a.actual??a.expected);
  }
@@ -413,6 +413,7 @@ async function budgetAction(u:string,input:any){
   if(!r)throw new SafeError(404,"Posten findes ikke.");
   d.state.ledgerLinks=d.state.ledgerLinks||{};
   if(input.id===null)delete d.state.ledgerLinks[r.id];
+  else if(input.id==="separate")d.state.ledgerLinks[r.id]="separate";
   else {
    const a=d.state.agreements.find((x:any)=>x.id===input.id&&x.kind===r.kind);
    if(!a)throw new SafeError(400,"Vælg en aftale med samme type.");
