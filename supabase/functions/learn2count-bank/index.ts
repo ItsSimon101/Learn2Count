@@ -56,7 +56,7 @@ Deno.serve(async(req:Request)=>{
    const expires=String(v?.access?.valid_until||"");
    const accounts=Array.isArray(v?.accounts)?v.accounts.filter((a:any)=>uuid(a.uid)).map((a:any)=>({uid:a.uid})):[]; 
    if(!uuid(v?.session_id)||v?.aspsp?.country!=="DK"||!accounts.length||!Number.isFinite(Date.parse(expires))||Date.parse(expires)<=Date.now())return redirect(false);
-   await rpc("l2c_bank_save",{p_owner:u,p_encrypted:seal({session_id:v.session_id,accounts}),p_expires:expires,p_count:accounts.length});
+   const saved=await rpc("l2c_bank_finish",{p_owner:u,p_hash:hash(state),p_encrypted:seal({session_id:v.session_id,accounts}),p_expires:expires,p_count:accounts.length});if(!saved){try{await eb("/sessions/"+v.session_id,"DELETE");}catch{}return redirect(false);}
    return redirect(true);
   }catch{return redirect(false);}
  }
@@ -68,7 +68,7 @@ Deno.serve(async(req:Request)=>{
   if(action==="start"){
    const prior=await rpc("l2c_bank_status",{p_owner:u});if(prior.has_session)throw new SafeError(409,"Afbryd den gamle forbindelse først.");
    const data=await eb("/aspsps?country=DK&psu_type=personal");
-   const bank=data?.aspsps?.find((x:any)=>x.country==="DK"&&/lån\s*(?:&|og)\s*spar/i.test(x.name||""));
+   const bank=data?.aspsps?.find((x:any)=>x.country==="DK"&&/l(?:å|aa)n\s*(?:&|og)\s*spar/i.test(x.name||""));
    if(!bank||!Number.isFinite(bank.maximum_consent_validity)||bank.maximum_consent_validity<600)throw new SafeError(502,"Lån & Spar blev ikke fundet.");
    const state=randomBytes(32).toString("base64url");
    if(!await rpc("l2c_bank_begin",{p_owner:u,p_hash:hash(state)}))throw new SafeError(409,"Forbindelsen er allerede oprettet.");
