@@ -244,7 +244,7 @@ function mergeBudget(state:any,result:any){
  const by=new Map<string,any[]>();
  // Preserve previously approved/ignored identities; never silently create a second
  // agreement for the same payment. Only migrate on an exact legacy or sample match.
- const existing=[...state.agreements,...state.suggestions];
+ const existing=[...state.agreements.filter(a=>a.method!=="net"),...state.suggestions];
  const existingIds=new Map(existing.map((a:any)=>[a.id,a.id]));
  const sampleIds=new Map<string,Set<string>>();
  for(const a of existing)for(const x of a.samples||[]){const ids=sampleIds.get(x.key)||new Set<string>();ids.add(a.id);sampleIds.set(x.key,ids);}
@@ -263,6 +263,7 @@ function mergeBudget(state:any,result:any){
   const a=by.get(id)||[];a.push(r);by.set(id,a);
  }
  for(const a of state.agreements){
+  if(a.method==="net")continue;
   if(!a.active){const fresh=new Map(result.all.map((r:any)=>[r.key,r]));a.samples=a.samples.map((r:any)=>{const x:any=fresh.get(r.key);return x?budgetSample(x):r;});continue;}
   const rows=by.get(a.id)||[],byMonth=new Map<number,any[]>();
   for(const r of rows){const m=monthIndex(r.date);if(((m-a.anchor)%a.cadence+a.cadence)%a.cadence!==0||r.transfer&&a.kind!=="savings")continue;const arr=byMonth.get(m)||[];arr.push(r);byMonth.set(m,arr);}
@@ -312,7 +313,7 @@ function budgetView(d:any,m:unknown,connected:boolean){
   return {id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected,actual:uncertain?null:actual?.amount??null,uncertain,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,override:a.override??null};
  });
  const suggestions=d.state.suggestions.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected:median(a.samples.slice(-3).map((x:any)=>x.amount)),count:a.samples.length,transfer:!!a.transfer,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,samples:budgetEvidence(a)}));
- const agreements=d.state.agreements.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,active:a.active,override:a.override??null,samples:budgetEvidence(a)}));
+ const agreements=d.state.agreements.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,active:a.active,method:a.method||"single",netGroups:a.method==="net"?a.netGroups:undefined,override:a.override??null,samples:budgetEvidence(a)}));
  return {month:selected,rows,suggestions,agreements,auto:d.auto,connected,lastSync:d.state.lastSync,coverage:d.state.coverage,lastFetch:d.state.lastFetch??null,skipped:d.state.skipped,unidentified:d.state.unidentified||0};
 }
 
@@ -320,7 +321,7 @@ function budgetView(d:any,m:unknown,connected:boolean){
 function cycleDay(date,days){return new Date(Date.parse(date+"T00:00:00Z")+days*86400000).toISOString().slice(0,10);}
 function cycleInfo(state,today){
  const mode=state.cycle?.mode==="salary"?"salary":"calendar",salaryId=mode==="salary"?state.cycle?.salaryId:null;
- const a=(state.agreements||[]).find(x=>x.id===salaryId&&x.kind==="income");
+ const a=(state.agreements||[]).find(x=>x.id===salaryId&&x.kind==="income"&&x.method!=="net");
  const dates=mode==="salary"&&a?[...new Set((a.samples||[]).filter(x=>x.amount>0&&x.date<=today&&!(a.uncertain||[]).includes(monthAt(monthIndex(x.date)))).map(x=>x.date))].sort():[];
  const periods=dates.map((from,i)=>({month:monthAt(monthIndex(from)+1),from,to:dates[i+1]?cycleDay(dates[i+1],-1):today,open:i===dates.length-1,days:Math.round((Date.parse(dates[i+1]||cycleDay(today,1))-Date.parse(from))/86400000)}));
  return {mode,salaryId,ready:mode==="salary"&&periods.length>0,periods,currentMonth:periods.at(-1)?.month||monthAt(monthIndex(today)),salaryName:a?.name||null,hasGap:periods.some(p=>p.days>45)};
@@ -334,7 +335,9 @@ function cycleSelect(info,m,today){
 function cycleProject(state,ledger,info,receiptDates=new Map()){
  if(!info.ready)return {state,ledger};
  const keyMonths=new Map();
+ for(const a of state.agreements||[])if(a.method==="net")for(const r of a.samples||[]){const p=cyclePeriod(info,r.date);if(p)keyMonths.set(r.key,p.month);}
  const agreements=(state.agreements||[]).map(a=>{
+  if(a.method==="net")return a;
   const groups=new Map();
   for(const x of [...(a.samples||[])].sort((x,y)=>x.date.localeCompare(y.date))){
    const p=cyclePeriod(info,x.date);
@@ -368,8 +371,10 @@ async function cycleReceipts(u,ledger,info){
  return dates;
 }
 function cycleResult(state,ledger,m,today,receiptDates=new Map()){
- const info=cycleInfo(state,today),selected=cycleSelect(info,m,today),p=cycleProject(state,ledger,info,receiptDates);
- const result=unifiedLedger(p.state,p.ledger,selected,today,info.ready?info.currentMonth:undefined);
+ const info=cycleInfo(state,today),selected=cycleSelect(info,m,today),claimed=netKeys(state);
+ const clean={...state,agreements:(state.agreements||[]).map(a=>a.method==="net"?a:{...a,samples:(a.samples||[]).filter(r=>!claimed.has(r.key))})};
+ const p=cycleProject(clean,ledger,info,receiptDates),n=netProjection(p.state,p.ledger,info,today);
+ const result=unifiedLedger(n.state,n.ledger,selected,today,info.ready?info.currentMonth:undefined);
  return {...result,month:selected,cycle:info,period:info.ready?info.periods.find(x=>x.month===selected):null,history:result.history.map(h=>({...h,period:info.ready?info.periods.find(x=>x.month===h.month)||null:null}))};
 }
 
@@ -390,7 +395,7 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string,current
   const prior=a.samples.filter((r:any)=>monthIndex(r.date)<mi).slice(-3);
   const expected=a.override??median(prior.length?prior.map((r:any)=>r.amount):actual?[actual.amount]:a.samples.slice(-3).map((r:any)=>r.amount));
   const uncertain=(a.uncertain||[]).includes(selected);
-  bankRows.push({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected,actual:uncertain?null:actual?.amount??null,uncertain,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1});
+  bankRows.push({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,method:a.method||"single",expected,actual:uncertain?null:actual?.amount??null,uncertain,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1});
  }
  const byMonth=new Map<string,any[]>();
  for(const a of all)for(const x of a.samples||[]){
@@ -492,6 +497,94 @@ function spendRange(input:any){
  if(from>to||to>today||monthIndex(to)-monthIndex(from)>23)throw new SafeError(400,"Vælg en periode på højst 24 måneder frem til i dag.");
  return {from,to};
 }
+
+function netGroupKey(r){return r.accountId&&r.merchantId?r.accountId+":"+r.merchantId:null;}
+function netEligible(r){return !!netGroupKey(r)&&!r.transfer&&!r.refund&&Number.isFinite(r.amount)&&r.amount!==0;}
+function netMatches(a,r){return netEligible(r)&&a.netGroups?.includes(netGroupKey(r));}
+function netSample(r){return {key:r.id,date:r.date,amount:Math.round(-r.amount*100)/100,bankText:r.description||r.merchant,textSource:"text",textTruncated:false};}
+function netKeys(state){return new Set((state.agreements||[]).filter(a=>a.method==="net").flatMap(a=>(a.samples||[]).map(r=>r.key)));}
+function netRefresh(state,records){
+ const claimed=new Set();
+ for(const a of state.agreements||[]){
+  if(a.method!=="net")continue;
+  const samples=new Map((a.samples||[]).map(r=>[r.key,r]));
+  if(a.active)for(const r of records){
+   if(netMatches(a,r))samples.set(r.id,netSample(r));
+   else if(r.transfer&&samples.has(r.id))samples.delete(r.id);
+  }
+  a.samples=[...samples.values()].sort((x,y)=>x.date.localeCompare(y.date));
+  for(const x of a.samples)claimed.add(x.key);
+ }
+ // A detected receipt belongs to just one approved net agreement.
+ state.suggestions=(state.suggestions||[]).filter(a=>!(a.samples||[]).some(x=>claimed.has(x.key)));
+ return claimed;
+}
+async function netArchive(u,state){
+ const today=budgetToday(),end=monthIndex(today);
+ const first=state.coverage?Math.max(end-23,monthIndex(state.coverage)):end-11;
+ const rows=new Map();
+ for(let m=first;m<=end;m+=12){
+  const blocks=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(m),p_to:monthAt(Math.min(end,m+11))});
+  for(const b of blocks||[])for(const r of unseal(b.state).rows||[])if(r.id&&netGroupKey(r))rows.set(r.id,r);
+ }
+ return [...rows.values()];
+}
+function netCandidates(rows,state,query=""){
+ const groups=new Map(),q=String(query||"").trim().toLocaleLowerCase("da-DK").slice(0,100);
+ for(const r of rows){
+  if(!netEligible(r))continue;
+  const key=netGroupKey(r);
+  let g=groups.get(key);
+  if(!g){g={key,name:r.merchant,account:r.account,income:0,outgoing:0,count:0,examples:[],matched:false};groups.set(key,g);}
+  if(r.amount<0)g.income+=Math.round(-r.amount*100);else g.outgoing+=Math.round(r.amount*100);
+  g.count++;if(q&&(r.merchant+" "+r.description).toLocaleLowerCase("da-DK").includes(q))g.matched=true;
+  g.examples.push({date:r.date,amount:-r.amount,text:r.description||r.merchant});
+ }
+ const used=new Map();for(const a of state.agreements||[])if(a.method==="net")for(const key of a.netGroups||[])used.set(key,a.id);
+ return [...groups.values()].filter(g=>q?g.matched:g.income>0).sort((a,b)=>b.income-a.income||b.outgoing-a.outgoing).slice(0,100).map(g=>({key:g.key,name:g.name,account:g.account,income:g.income/100,outgoing:g.outgoing/100,count:g.count,usedBy:used.get(g.key)||null,examples:g.examples.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5)}));
+}
+function makeNetAgreement(state,records,input,today){
+ const groups=Array.isArray(input.groups)?[...new Set(input.groups)]:[];
+ if(!groups.length||groups.length>30||groups.some(k=>typeof k!=="string"))throw new SafeError(400,"Vælg mindst én genkendt modpart.");
+ const name=typeof input.name==="string"?input.name.trim().slice(0,100):"";
+ if(!name)throw new SafeError(400,"Giv indtægten et navn.");
+ const existing=input.id?(state.agreements||[]).find(a=>a.id===input.id&&a.kind==="income"):null;
+ if(input.id&&!existing)throw new SafeError(404,"Indtægten findes ikke.");
+ if(existing?.id===state.cycle?.salaryId)throw new SafeError(400,"Lønaftalen kan ikke ændres til nettoindbetalinger.");
+ const valid=new Set(records.filter(netEligible).map(netGroupKey));
+ if(groups.some(k=>!valid.has(k)&&!existing?.netGroups?.includes(k)))throw new SafeError(400,"En valgt modpart findes ikke i gemt historik.");
+ if((state.agreements||[]).some(a=>a.id!==existing?.id&&a.method==="net"&&a.netGroups?.some(k=>groups.includes(k))))throw new SafeError(409,"En valgt modpart tilhører allerede en anden nettoindtægt.");
+ const a={id:existing?.id||"net-"+crypto.randomUUID(),name,kind:"income",method:"net",netGroups:groups,active:true,cadence:1,anchor:monthIndex(today),samples:[],uncertain:[],override:null,transfer:false};
+ const matching=records.filter(r=>netMatches(a,r)),keys=new Set(matching.map(r=>r.id));
+ if(!matching.some(r=>r.amount<0)&&!existing?.samples?.some(r=>r.amount>0))throw new SafeError(400,"Vælg mindst én modpart med en indbetaling.");
+ // Conversion must preserve old confirmed evidence. Do not silently drop it.
+ if(existing&&existing.method!=="net"&&(existing.samples||[]).some(r=>!keys.has(r.key)))throw new SafeError(409,"Den valgte indtægt har betalinger uden for de valgte modparter. Vælg de relevante modparter eller opret en ny indtægt.");
+ if((state.agreements||[]).some(other=>other.id!==existing?.id&&(other.samples||[]).some(r=>keys.has(r.key))))throw new SafeError(409,"En postering er allerede medregnet i en anden fast aftale. Vælg den eksisterende indtægt til konvertering.");
+ const prior=(existing?.method==="net"?existing.samples:[]).filter(r=>!records.some(x=>x.id===r.key)||keys.has(r.key));
+ a.samples=[...new Map([...prior,...matching.map(netSample)].map(r=>[r.key,r])).values()].sort((x,y)=>x.date.localeCompare(y.date));
+ return a;
+}
+function netProjection(state,ledger,info,today){
+ const claimed=netKeys(state);
+ const agreements=(state.agreements||[]).map(a=>{
+  if(a.method!=="net")return {...a,samples:(a.samples||[]).filter(r=>!claimed.has(r.key))};
+  const groups=new Map();
+  for(const x of a.samples||[]){
+   const m=info.ready?cyclePeriod(info,x.date)?.month:monthAt(monthIndex(x.date));
+   if(!m)continue;
+   let g=groups.get(m);if(!g){g={...x,date:m,keys:[],amount:0};groups.set(m,g);}
+   g.amount=Math.round((g.amount+x.amount)*100)/100;g.keys.push(x.key);
+  }
+  const current=info.currentMonth;
+  if(a.active&&!groups.has(current))groups.set(current,{key:"net-zero:"+a.id+":"+current,date:current,amount:0,keys:[]});
+  return {...a,anchor:monthIndex(current),samples:[...groups.values()].sort((x,y)=>x.date.localeCompare(y.date)),uncertain:[]};
+ });
+ const netMonth=new Map();
+ for(const a of agreements)if(a.method==="net")for(const r of a.samples)for(const key of r.keys||[])netMonth.set(key,r.date);
+ const rows=(ledger.rows||[]).map(r=>netMonth.has(r.fingerprint)?{...r,month:netMonth.get(r.fingerprint)}:r);
+ return {state:{...state,agreements},ledger:{...ledger,rows}};
+}
+
 function spendView(state:any,rows:any[],ledger:any,range:any){
  const fixed=new Set((state.agreements||[]).flatMap((a:any)=>(a.samples||[]).map((r:any)=>r.key)));
  const receipts=new Set((ledger.rows||[]).filter((r:any)=>r.confirmed&&r.fingerprint).map((r:any)=>r.fingerprint));
@@ -570,7 +663,10 @@ async function budgetSync(u:string,months:number,automatic=false){
  const hadText=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText).map((r:any)=>r.key)));
  const result=await collectBudget(u,months);
  if(!result.all.length)throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");
- d.state=mergeBudget(d.state,result);
+ const claimed=netRefresh(d.state,result.all.map(spendRecord));
+ d.state=mergeBudget(d.state,{...result,all:result.all.filter(r=>!claimed.has(r.key))});
+ // Coverage must reflect the complete fetch, not the filtered agreement analysis.
+ d.state.lastFetch.count=result.all.length;
  const refreshed=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText&&!hadText.has(r.key)).map((r:any)=>r.key)));
  d.state.lastFetch.newSuggestions=d.state.suggestions.filter((a:any)=>!before.has(a.id)).length;
  d.state.lastFetch.newDescriptions=refreshed.size;
@@ -586,11 +682,17 @@ async function budgetAction(u:string,input:any){
  }
  const d=await budgetRead(u);
  if(action==="budget_status")return await unifiedView(u,d,input.month,!!conn.connected);
+ if(action==="budget_net_candidates")return {groups:netCandidates(await netArchive(u,d.state),d.state,input.query),enabled:!!d.state.spendingEnabled};
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
- if(action==="budget_cycle"){
+ if(action==="budget_net_save"){
+  const a=makeNetAgreement(d.state,await netArchive(u,d.state),input,budgetToday());
+  d.state.agreements=d.state.agreements.filter(x=>x.id!==a.id);d.state.agreements.push(a);
+  const keys=netKeys(d.state);d.state.suggestions=d.state.suggestions.filter(x=>!x.samples.some(r=>keys.has(r.key)));
+ }
+ else if(action==="budget_cycle"){
   if(input.mode==="calendar")d.state.cycle={mode:"calendar",salaryId:null};
   else if(input.mode==="salary"){
-   const a=d.state.agreements.find((a:any)=>a.id===input.salaryId&&a.kind==="income"&&a.active&&a.cadence===1&&a.samples.some((x:any)=>x.amount>0&&!(a.uncertain||[]).includes(monthAt(monthIndex(x.date)))));
+   const a=d.state.agreements.find((a:any)=>a.id===input.salaryId&&a.kind==="income"&&a.method!=="net"&&a.active&&a.cadence===1&&a.samples.some((x:any)=>x.amount>0&&!(a.uncertain||[]).includes(monthAt(monthIndex(x.date)))));
    if(!a)throw new SafeError(400,"Vælg en aktiv månedlig indtægt med mindst én genkendt lønudbetaling.");
    d.state.cycle={mode:"salary",salaryId:a.id};
   }else throw new SafeError(400,"Ugyldig budgetcyklus.");
@@ -624,9 +726,9 @@ async function budgetAction(u:string,input:any){
  }else if(action==="budget_edit"){
   const a=d.state.agreements.find((a:any)=>a.id===input.id);if(!a)throw new SafeError(404,"Aftalen findes ikke.");
   if(typeof input.active==="boolean")a.active=input.active;
-  if([1,3,6,12].includes(input.cadence))a.cadence=input.cadence;
+  if(a.method!=="net"&&[1,3,6,12].includes(input.cadence))a.cadence=input.cadence;
   if(typeof input.name==="string"&&input.name.trim())a.name=input.name.trim().slice(0,100);
-  if(input.override===null)a.override=null;else if(typeof input.override==="number"&&Number.isFinite(input.override)&&input.override>0&&input.override<1e9)a.override=Math.round(input.override*100)/100;
+  if(a.method==="net")a.override=null;else if(input.override===null)a.override=null;else if(typeof input.override==="number"&&Number.isFinite(input.override)&&input.override>0&&input.override<1e9)a.override=Math.round(input.override*100)/100;
  }else throw new SafeError(400,"Ukendt budgethandling.");
  await budgetSave(u,d);return await unifiedView(u,d,input.month,true);
 }
