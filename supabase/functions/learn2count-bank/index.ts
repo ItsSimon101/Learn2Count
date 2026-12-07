@@ -966,7 +966,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const displayRows=archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)!==null?false:true);
  const insights=financeInsights(bankHistory.periods,monthAt,monthIndex,cycleDay,minor);
  const paymentTrends=paymentChanges({...d.state,insightMovedKeys:[...moved]},info,today,monthAt,monthIndex,minor,privatePurchaseMask);
- return {...view,...result,bankHistory,insights,paymentTrends,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ return {...view,...result,bankHistory,insights,paymentTrends,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,sharedBalanceSplit:sharedBalanceSplit(d.state,bank,chooseSavingsAccount,minor),financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -1182,6 +1182,21 @@ function bindZeroSavings(state,bank,today,confirmedSnapshot){
  if(confirmedSnapshot!==c.fetchedAt)throw new SafeError(409,"Saldoen er opdateret siden bekræftelsen. Åbn indstillingerne igen.");
  state.manualSavingsAccountId=c.id;
  state.savingsAccountId=c.id;
+}
+
+function sharedBalanceSplit(state,bank,chooseSavingsAccount,minor){
+ const accounts=bank?.accounts||[];
+ const empty={savings:null,current:null,asOf:null,fetchedAt:bank?.fetchedAt||null};
+ if(!bank?.enabled||!bank.fetchedAt||!accounts.length||accounts.length!==bank.expectedCount||new Set(accounts.map(a=>a.id)).size!==accounts.length||!Number.isFinite(bank.bookedTotal))return empty;
+ if(accounts.some(a=>!Number.isFinite(a.booked?.amount)||!a.booked?.date)||new Set(accounts.map(a=>a.booked.date)).size!==1)return empty;
+ const date=accounts[0].booked.date;
+ const savingsId=chooseSavingsAccount(accounts,state.savingsAccountId,state.manualSavingsAccountId);
+ const savings=accounts.find(a=>a.id===savingsId);
+ if(!savings)return {...empty,asOf:date};
+ const total=accounts.reduce((n,a)=>n+minor(a.booked.amount),0);
+ if(total!==minor(bank.bookedTotal))return empty;
+ const saved=minor(savings.booked.amount);
+ return {savings:saved/100,current:(total-saved)/100,asOf:date,fetchedAt:bank.fetchedAt};
 }
 
 function savingsProtection(state,bank){
@@ -1752,39 +1767,6 @@ async function budgetSync(u:string,months:number,automatic=false){
  await saveSyncedBudget(u,d,result);
  return d;
 }
-function aprilEqualizationRepair(state,view,today,excludedAccountIds,minor){
- // Fixed owner-requested reporting repair, based on the exact Dec 7 screenshot
- // and the previously agreed 4,088.72 DKK shared balance. Not a rolling plug.
- const excluded=excludedAccountIds(state),scope=[...excluded].sort().join("|"),entry=state.sharedLoanEqualization;
- if(excluded.size!==2||entry?.scope!==scope||entry?.id!=="loan-equalization-2026-04"||minor(entry.amount)!==356787||entry.repair20261207)return {reason:"adjustment_not_eligible"};
- if(view.sharedAccountCount!==2)return {reason:"scope_mismatch"};
- // Use the identical merge order as historyBreakdown() in the web client.
- const year="2026-",all=new Map((view.history||[]).filter(p=>p.month.startsWith(year)).map(p=>[p.month,{...p,hasLedger:true}]));
- for(const p of view.spendingHistory||[]){
-  if(!p.month.startsWith(year))continue;
-  const h=all.get(p.month)||{month:p.month,hasLedger:false,income:0,expense:0,savings:0};
-  all.set(p.month,{...h,spending:Number(p.total)});
- }
- const periods=(view.bankHistory?.periods||[]).filter(p=>p.month.startsWith(year));
- for(const p of periods)all.set(p.month,{...all.get(p.month),...p,hasLedger:true});
- const rows=[...all.values()];
- if(!rows.length||rows.some(p=>!p.hasLedger||![p.income,p.expense,p.savings??0,p.spending].every(Number.isFinite)))return {reason:"summary_incomplete"};
- const totals=rows.reduce((n,p)=>[n[0]+minor(p.income),n[1]+minor(p.expense),n[2]+minor(p.savings??0),n[3]+minor(p.spending)],[0,0,0,0]);
- if(totals.join(",")!=="26874591,10306002,0,16099717")return {reason:"summary_changed"};
- const last=periods.map(p=>p.to).sort().at(-1);
- if(last!=="2026-12-07")return {reason:"snapshot_changed"};
- const april=rows.find(p=>p.month==="2026-04-01");
- if(!april?.reportingAdjustments?.some(a=>a.id===entry.id&&minor(a.amount)===356787))return {reason:"april_entry_not_counted"};
- const bank=view.bankHistory;
- // If the snapshot has a usable independent shared free balance, it must agree
- // with the previously approved target; otherwise the previous approved figure
- // is the fixed reference for this precise, unchanged historical snapshot.
- if(bank.asOf==="2026-12-07"&&Number.isFinite(bank.freeBalance)&&minor(bank.freeBalance)!==408872)return {reason:"bank_balance_differs"};
- const result=totals[0]-totals[1]-totals[2]-totals[3];
- if(result!==468872)return {reason:"result_changed"};
- return {reason:"applied",entry:{...entry,amount:2967.87,repair20261207:{previousAmount:entry.amount,delta:-600,asOf:"2026-12-07",basis:"owner-approved historical reconciliation"}}};
-}
-
 async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(action==="budget_unmove"){
@@ -1803,16 +1785,7 @@ async function budgetAction(u:string,input:any){
   const d=await budgetSync(u,months);return await unifiedView(u,d,input.month,true);
  }
  const d=await budgetRead(u);
- if(action==="budget_status"){
-  const view=await unifiedView(u,d,input.month,!!conn.connected);
-  const repair=conn.connected?aprilEqualizationRepair(d.state,view,budgetToday(),excludedAccountIds,minor):{reason:"consent_unavailable"};
-  // Log the outcome only; never log balances, transactions or identifiers.
-  console.info("L2C_APRIL_REPAIR:"+repair.reason);
-  if(!repair.entry)return view;
-  d.state.sharedLoanEqualization=repair.entry;
-  await budgetSave(u,d);
-  return await unifiedView(u,d,input.month,!!conn.connected);
- }
+ if(action==="budget_status")return await unifiedView(u,d,input.month,!!conn.connected);
  if(action==="budget_net_candidates"){const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);const ledger=await rpc("l2c_budget_ledger",{p_owner:u}),scope=sharedScope(d.state,{rows},ledger),analysis=refundMatches(scope.state,scope.archive.rows,scope.ledger);const displayRows=scope.archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)===null);return {groups:netCandidates(displayRows,scope.state,input.query),enabled:!!d.state.spendingEnabled};}
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
  if(action==="budget_net_save"){
