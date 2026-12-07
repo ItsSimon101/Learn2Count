@@ -550,7 +550,7 @@ function makeNetAgreement(state,records,input,today){
  if(!name)throw new SafeError(400,"Giv indtægten et navn.");
  const existing=input.id?(state.agreements||[]).find(a=>a.id===input.id&&a.kind==="income"):null;
  if(input.id&&!existing)throw new SafeError(404,"Indtægten findes ikke.");
- if(existing?.id===state.cycle?.salaryId)throw new SafeError(400,"Lønaftalen kan ikke ændres til nettoindbetalinger.");
+ if(existing&&existing.id===state.cycle?.salaryId)throw new SafeError(400,"Lønaftalen kan ikke ændres til nettoindbetalinger.");
  const valid=new Set(records.filter(netEligible).map(netGroupKey));
  if(groups.some(k=>!valid.has(k)&&!existing?.netGroups?.includes(k)))throw new SafeError(400,"En valgt modpart findes ikke i gemt historik.");
  if((state.agreements||[]).some(a=>a.id!==existing?.id&&a.method==="net"&&a.netGroups?.some(k=>groups.includes(k))))throw new SafeError(409,"En valgt modpart tilhører allerede en anden nettoindtægt.");
