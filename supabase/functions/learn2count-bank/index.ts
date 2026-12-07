@@ -245,12 +245,16 @@ function mergeBudget(state:any,result:any){
  // Preserve previously approved/ignored identities; never silently create a second
  // agreement for the same payment. Only migrate on an exact legacy or sample match.
  const existing=[...state.agreements,...state.suggestions];
+ const existingIds=new Map(existing.map((a:any)=>[a.id,a.id]));
+ const sampleIds=new Map<string,Set<string>>();
+ for(const a of existing)for(const x of a.samples||[]){const ids=sampleIds.get(x.key)||new Set<string>();ids.add(a.id);sampleIds.set(x.key,ids);}
  const ignored=new Set(state.ignored);
  const aliases=new Map<string,Set<string>>();
  for(const r of result.all){if(!r.ident?.legacyId)continue;
-  const matches=existing.filter((a:any)=>a.id===r.ident.legacyId||a.id===r.ident.id||a.samples.some((x:any)=>x.key===r.key));
   const set=aliases.get(r.ident.id)||new Set<string>();
-  for(const a of matches)set.add(a.id);
+  if(existingIds.has(r.ident.legacyId))set.add(r.ident.legacyId);
+  if(existingIds.has(r.ident.id))set.add(r.ident.id);
+  for(const id of sampleIds.get(r.key)||[])set.add(id);
   if(ignored.has(r.ident.legacyId)||ignored.has(r.ident.id))set.add(ignored.has(r.ident.id)?r.ident.id:r.ident.legacyId);
   aliases.set(r.ident.id,set);
  }
@@ -294,6 +298,7 @@ function mergeBudget(state:any,result:any){
  for(const a of merged.values())a.samples=a.samples.map((r:any)=>{const fresh:any=fetched.get(r.key);return fresh?budgetSample(fresh):r;});
  state.suggestions=[...merged.values()].slice(0,120);
  state.lastSync=new Date().toISOString();state.coverage=state.coverage&&state.coverage<result.from?state.coverage:result.from||state.coverage;state.skipped=result.skipped;state.unidentified=result.unidentified;
+ state.lastFetch={count:result.all.length,from:result.from,to:result.to,requestedFrom:result.requestedFrom,skipped:result.skipped,unidentified:result.unidentified};
  return state;
 }
 function budgetEvidence(a:any){return (a.samples||[]).map((r:any)=>({date:r.date,amount:r.amount,bankText:r.bankText??null,textTruncated:!!r.textTruncated,textSource:r.textSource??null})).reverse();}
@@ -308,7 +313,7 @@ function budgetView(d:any,m:unknown,connected:boolean){
  });
  const suggestions=d.state.suggestions.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected:median(a.samples.slice(-3).map((x:any)=>x.amount)),count:a.samples.length,transfer:!!a.transfer,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,samples:budgetEvidence(a)}));
  const agreements=d.state.agreements.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,active:a.active,override:a.override??null,samples:budgetEvidence(a)}));
- return {month:selected,rows,suggestions,agreements,auto:d.auto,connected,lastSync:d.state.lastSync,coverage:d.state.coverage,skipped:d.state.skipped,unidentified:d.state.unidentified||0};
+ return {month:selected,rows,suggestions,agreements,auto:d.auto,connected,lastSync:d.state.lastSync,coverage:d.state.coverage,lastFetch:d.state.lastFetch??null,skipped:d.state.skipped,unidentified:d.state.unidentified||0};
 }
 
 function unifiedName(v:unknown){return String(v??"").normalize("NFKC").trim().toLocaleLowerCase("da-DK").replace(/\s+/g," ");}
@@ -393,8 +398,15 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
 async function budgetSync(u:string,months:number,automatic=false){
  const d=await budgetRead(u);if(automatic&&(!d.auto||!d.revision))return null;
  if(automatic&&d.state.lastSync&&Date.now()-Date.parse(d.state.lastSync)<20*3600000)return null;
+ const before=new Set(d.state.suggestions.map((a:any)=>a.id));
+ const hadText=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText).map((r:any)=>r.key)));
  const result=await collectBudget(u,months);
- d.state=mergeBudget(d.state,result);await budgetSave(u,d);return d;
+ if(!result.all.length)throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");
+ d.state=mergeBudget(d.state,result);
+ const refreshed=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText&&!hadText.has(r.key)).map((r:any)=>r.key)));
+ d.state.lastFetch.newSuggestions=d.state.suggestions.filter((a:any)=>!before.has(a.id)).length;
+ d.state.lastFetch.newDescriptions=refreshed.size;
+ await budgetSave(u,d);return d;
 }
 async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
