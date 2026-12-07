@@ -490,11 +490,37 @@ async function collectBalances(session,info,today,state,accountMeta){
  return {accounts:result,expectedCount:accounts.length,fetchedAt:new Date().toISOString(),sessionTag:hash("balance-session:"+session.session_id)};
 }
 
+// Capability probe: inspect only already requested transaction-list responses.
+// Card identifiers are transient; only aggregate counts survive the sync.
+function cardProbeEntry(t){
+ if(t?.credit_debit_indicator!=="DBIT")return null;
+ const additional=t.debtor_account_additional_identification;
+ const entries=[...(Array.isArray(additional)?additional:additional?[additional]:[]),t.debtor_account?.other,t.debtor_account];
+ const refs=new Set();
+ for(const x of entries){
+  if(String(x?.scheme_name||"").toUpperCase()!=="CPAN"||typeof x.identification!=="string")continue;
+  const value=x.identification.trim().replace(/[\s-]/g,"").toUpperCase();
+  if(value.length>0&&value.length<=128&&/\d/.test(value))refs.add(value);
+ }
+ return {refs:[...refs],details:typeof t.transaction_id==="string"&&!!t.transaction_id.trim()};
+}
+function cardProbeSummary(rows,probe,excluded,from,to,skipped,unidentified){
+ let debits=0,withCard=0,ambiguous=0,detailAvailable=0;const distinct=new Set();
+ for(const r of rows){
+  if(excluded.has(r.accountId)||r.amount>=0||r.transfer||r.possibleInternal)continue;
+  const p=probe.get(r.key);if(!p)continue;
+  debits++;if(p.details)detailAvailable++;
+  if(p.refs.length===1){withCard++;distinct.add(p.refs[0]);}
+  else if(p.refs.length>1)ambiguous++;
+ }
+ return {checkedAt:new Date().toISOString(),from,to,debits,withCard,ambiguous,distinct:distinct.size,detailAvailable,partial:!!(skipped||unidentified)};
+}
+
 async function collectBudget(u:string,months:number,state:any={}){
  const session=await liveSession(u),info=await eb("/sessions/"+session.session_id);
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
  const today=budgetToday(),from=monthAt(monthIndex(today)-months+1);
- const records=new Map<string,any>(),ambiguous=new Set<string>();let skipped=0,unidentified=0,pages=0;
+ const records=new Map<string,any>(),ambiguous=new Set<string>(),cardProbe=new Map();let skipped=0,unidentified=0,pages=0;
  const accounts=session.accounts.filter((a:any)=>uuid(a.uid));
  if(!accounts.length||accounts.length>12)throw new SafeError(422,"Antal konti kan ikke håndteres.");
  const accountMeta=await readAccountMetadata(session,info,state);
@@ -527,7 +553,7 @@ async function collectBudget(u:string,months:number,state:any={}){
     const externalExact=!!tokens.length&&allIdentified&&!tokens.some(k=>accountTokens.has(k));
     const x={...r,ident,internalExact,externalExact,targetAccountId,transferCode:budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" ")),accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
     if(old&&(old.date!==r.date||old.amount!==r.amount||old.name!==r.name))ambiguous.add(r.key);
-    else if(!old)records.set(r.key,x);
+    else if(!old){records.set(r.key,x);if(!excludedAccountIds(state).has(x.accountId)){const p=cardProbeEntry(t);if(p)cardProbe.set(r.key,p);}}
     if(records.size>16000)throw new SafeError(422,"Historikken er for omfattende til én hentning.");
    }
    continuation=typeof v.continuation_key==="string"&&v.continuation_key?v.continuation_key:undefined;
@@ -539,7 +565,9 @@ async function collectBudget(u:string,months:number,state:any={}){
  if(unidentified===accounts.length)throw new SafeError(422,"Ingen konti har sikker kontoidentifikation.");
  const dates=all.map(x=>x.date).sort();
  const balanceData=await collectBalances(session,info,today,state,accountMeta);
- return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified,balanceData};
+ const cardCapability=cardProbeSummary(all,cardProbe,excludedAccountIds(state),from,today,skipped+ambiguous.size,unidentified);
+ cardProbe.clear();
+ return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified,balanceData,cardCapability};
 }
 function budgetSample(r:any){return {key:r.key,date:r.date,accountId:r.accountId,amount:Math.abs(r.amount),bankText:r.bankText??null,textTruncated:!!r.textTruncated,textSource:r.textSource??null};}
 function mergeBudget(state:any,result:any){
@@ -796,7 +824,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const privateRows=new Map(archive.rows.filter(r=>privatePurchaseMask(d.state,r.id)!==null).map(r=>[r.id,r]));
  const privatePurchases=Object.keys(d.state.privatePurchases||{}).filter(id=>privatePurchaseMask(d.state,id)!==null&&(!scope.excludedCount||privateRows.has(id))).map(id=>{const r=privateRows.get(id);return {id,date:r?.date||null,amount:r?.amount??null,privateMask:privatePurchaseMask(d.state,id)};}).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
  const displayRows=archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)!==null?false:true);
- return {...view,...result,bankHistory,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ return {...view,...result,bankHistory,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -1421,6 +1449,7 @@ async function budgetSync(u:string,months:number,automatic=false){
  const hadText=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText).map((r:any)=>r.key)));
  await seedCashBaseline(u,d.state);
  const result=await collectBudget(u,months,d.state);
+ d.state.cardCapability=result.cardCapability;
  if(!result.all.length){
   if(result.balanceData&&!result.skipped&&!result.unidentified){
    d.state.lastSync=new Date().toISOString();
