@@ -341,7 +341,7 @@ function updateBalances(state,result){
   return {...b,...calc,opening};
  });
  state.bankBalances={fetchedAt:data.fetchedAt,accounts,expectedCount:data.expectedCount,sessionTag:data.sessionTag};
- const savingsId=chooseSavingsAccount(accounts,state.savingsAccountId);if(savingsId)state.savingsAccountId=savingsId;else delete state.savingsAccountId;
+ const savingsId=chooseSavingsAccount(accounts,state.savingsAccountId,state.manualSavingsAccountId);if(savingsId)state.savingsAccountId=savingsId;else delete state.savingsAccountId;
 }
 function balanceSummary(state,sessionTag,connected){
  const snap=state.bankBalances;
@@ -833,7 +833,9 @@ function saveFinanceSettings(state,input){
  state.financeSettings=prev;
 }
 function isSavingsName(v){return typeof v==="string"&&v.normalize("NFKC").trim().toLocaleLowerCase("da-DK")==="opsparing";}
-function chooseSavingsAccount(accounts,previousId){
+function chooseSavingsAccount(accounts,previousId,manualId=null){
+ // An explicitly confirmed identity takes precedence over names and product types.
+ if(manualId)return accounts.some(a=>a.id===manualId)?manualId:null;
  const exact=accounts.filter(a=>a.savingsName===true||isSavingsName(a.details)||isSavingsName(a.product));
  if(exact.length===1)return exact[0].id;
  if(exact.length>1)return exact.some(a=>a.id===previousId)?previousId:null;
@@ -842,13 +844,30 @@ function chooseSavingsAccount(accounts,previousId){
  // The owner designated the named account, not every account with a savings product type.
  return null;
 }
+function zeroSavingsCandidate(bank,today){
+ const accounts=bank?.accounts||[];
+ if(!bank?.enabled||!bank.fetchedAt||!accounts.length||accounts.length!==bank.expectedCount||!accounts.every(a=>a.booked&&Number.isFinite(a.booked.amount)&&a.booked.date===today))return {ready:false,reason:"Synkronisér først, så alle bogførte saldi er fra i dag."};
+ const zeros=accounts.filter(a=>minor(a.booked.amount)===0);
+ if(zeros.length!==1)return {ready:false,reason:zeros.length?"Flere konti har 0 kr. Vælg en anden entydig identifikation.":"Ingen konto har præcis 0 kr. i den senest gemte bogførte saldo."};
+ if(zeros[0].available&&minor(zeros[0].available.amount)!==0)return {ready:false,reason:"Kontoens bogførte og disponible saldo er forskellige. Kontrollér saldoen i netbanken."};
+ return {ready:true,id:zeros[0].id,fetchedAt:bank.fetchedAt};
+}
+function bindZeroSavings(state,bank,today,confirmedSnapshot){
+ const c=zeroSavingsCandidate(bank,today);
+ if(!c.ready)throw new SafeError(409,c.reason);
+ if(confirmedSnapshot!==c.fetchedAt)throw new SafeError(409,"Saldoen er opdateret siden bekræftelsen. Åbn indstillingerne igen.");
+ state.manualSavingsAccountId=c.id;
+ state.savingsAccountId=c.id;
+}
+
 function savingsProtection(state,bank){
  const settings=financeSettings(state),accounts=bank?.accounts||[];
- const id=chooseSavingsAccount(accounts,state.savingsAccountId),a=accounts.find(a=>a.id===id);
+ const id=chooseSavingsAccount(accounts,state.savingsAccountId,state.manualSavingsAccountId),a=accounts.find(a=>a.id===id);
  const identified=!!a,ready=!!(a?.booked&&Number.isFinite(a.booked.amount));
  const amount=ready?Math.max(0,minor(a.booked.amount))/100:null;
  const allocated=settings.goals.reduce((n,g)=>n+minor(g.saved),0)/100;
- return {amount,identified,ready,allocated,unallocated:ready?Math.round((amount-allocated)*100)/100:null};
+ const candidate=zeroSavingsCandidate(bank,budgetToday());
+ return {amount,identified,ready,allocated,unallocated:ready?Math.round((amount-allocated)*100)/100:null,manual:!!state.manualSavingsAccountId,zeroIdentification:{ready:candidate.ready,fetchedAt:candidate.fetchedAt||null,reason:candidate.reason||null}};
 }
 function consentNotice(conn){
  const expires=conn?.expires||null,days=expires&&Number.isFinite(Date.parse(expires))?Math.ceil((Date.parse(expires)-Date.now())/86400000):null;
@@ -1194,6 +1213,10 @@ async function budgetAction(u:string,input:any){
   const a=makeNetAgreement(d.state,rows,input,budgetToday());
   d.state.agreements=d.state.agreements.filter(x=>x.id!==a.id);d.state.agreements.push(a);
   const keys=netKeys(d.state);d.state.suggestions=d.state.suggestions.filter(x=>!x.samples.some(r=>keys.has(r.key)));
+ }
+ else if(action==="budget_savings_zero"){
+  const bank=balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected);
+  bindZeroSavings(d.state,bank,budgetToday(),input.fetchedAt);
  }
  else if(action==="budget_finance_settings"){saveFinanceSettings(d.state,input);}
  else if(action==="budget_cycle"){
