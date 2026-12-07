@@ -222,7 +222,7 @@ async function collectBudget(u:string,months:number){
     const raw=Array.isArray(t.remittance_information)?t.remittance_information.filter((v:any)=>typeof v==="string").join("\n"):"";
     const party=t.credit_debit_indicator==="DBIT"?t.creditor?.name:t.debtor?.name;
     const bankText=raw|| (typeof party==="string"?party:"");
-    const x={...r,ident,bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
+    const x={...r,ident,accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
     if(old&&(old.date!==r.date||old.amount!==r.amount||old.name!==r.name))ambiguous.add(r.key);
     else if(!old)records.set(r.key,x);
     if(records.size>16000)throw new SafeError(422,"Historikken er for omfattende til én hentning.");
@@ -234,7 +234,7 @@ async function collectBudget(u:string,months:number){
  for(const k of ambiguous)records.delete(k);
  const all=[...records.values()],pairs=new Map<string,any[]>();
  for(const x of all){const k=x.date+"|"+Math.round(Math.abs(x.amount)*100);const a=pairs.get(k)||[];a.push(x);pairs.set(k,a);}
- for(const x of all){const a=pairs.get(x.date+"|"+Math.round(Math.abs(x.amount)*100))||[];x.transfer=a.some(y=>y.account!==x.account&&y.amount===-x.amount);}
+ for(const x of all){const a=pairs.get(x.date+"|"+Math.round(Math.abs(x.amount)*100))||[];x.transfer=a.filter(y=>y.account!==x.account&&y.amount===-x.amount).length===1&&a.filter(y=>y.amount===x.amount).length===1;}
  if(unidentified===accounts.length)throw new SafeError(422,"Ingen konti har sikker kontoidentifikation.");
  const dates=all.map(x=>x.date).sort();
  return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified};
@@ -395,6 +395,94 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  return {...view,...unifiedLedger(d.state,ledger,view.month,budgetToday())};
 }
 
+
+const spendCategories=["Dagligvarer","Restaurant & takeaway","Shopping","Transport & opladning","Underholdning","Sundhed & pleje","Bolig & husholdning","Rejser","Gaver & donationer","Øvrigt","Ikke forbrug"];
+const spendProviders=[
+ ["Dagligvarer","Netto",/\bnetto\b/],["Dagligvarer","REMA 1000",/\brema(?: 1000)?\b/],["Dagligvarer","Lidl",/\blidl\b/],["Dagligvarer","Føtex",/\bføtex\b/],["Dagligvarer","Bilka",/\bbilka\b/],["Dagligvarer","Coop",/\b(coop|superbrugsen|brugsen|kvickly|365discount|365 discount)\b/],["Dagligvarer","MENY",/\bmeny\b/],["Dagligvarer","ALDI",/\baldi\b/],["Dagligvarer","Spar",/\b(?:min købmand|spar supermarked|spar butik)\b/],
+ ["Restaurant & takeaway","Wolt",/\bwolt\b/],["Restaurant & takeaway","Just Eat",/\bjust eat\b/],["Restaurant & takeaway","McDonald's",/\bmc ?donald(?: s|s)?\b/],["Restaurant & takeaway","Burger King",/\bburger king\b/],["Restaurant & takeaway","Domino's",/\bdomino(?: s|s)?\b/],["Restaurant & takeaway","Sunset Boulevard",/\bsunset boulevard\b/],
+ ["Transport & opladning","Circle K",/\bcircle k\b/],["Transport & opladning","Clever",/\bclever\b/],["Transport & opladning","Norlys",/\bnorlys\b/],["Transport & opladning","OK",/\bok (?:tank|benzin|lade|elbil)\b/],["Transport & opladning","DSB",/\bdsb\b/],["Transport & opladning","Rejsekort",/\brejsekort\b/],["Transport & opladning","EasyPark",/\beasy ?park\b/],["Transport & opladning","Q-Park",/\bq park\b/],
+ ["Shopping","Zalando",/\bzalando\b/],["Shopping","H&M",/\bh m\b/],["Shopping","Amazon",/\bamazon\b/],["Shopping","Elgiganten",/\belgiganten\b/],["Shopping","Power",/\bpower(?: dk| danmark)\b/],
+ ["Underholdning","Steam",/\bsteam(?: games| purchase)?\b/],["Underholdning","Spotify",/\bspotify\b/],["Underholdning","Netflix",/\bnetflix\b/],["Underholdning","PlayStation",/\bplaystation\b/],["Underholdning","Nordisk Film",/\bnordisk film\b/],
+ ["Sundhed & pleje","Matas",/\bmatas\b/],["Bolig & husholdning","IKEA",/\bikea\b/],["Bolig & husholdning","JYSK",/\bjysk\b/],["Bolig & husholdning","Bauhaus",/\bbauhaus\b/],
+ ["Rejser","Booking.com",/\bbooking com\b/],["Rejser","Airbnb",/\bairbnb\b/],["Rejser","Ryanair",/\bryanair\b/],["Rejser","SAS",/\bsas (?:air|airlines|scandinavian)\b/]
+] as const;
+function spendMerchant(r:any){
+ const p=budgetText(r.party),t=budgetText(r.name),both=p+" "+t;
+ for(const [category,name,pattern] of spendProviders)if(pattern.test(both))return {merchant:name,merchantId:hash("merchant:"+budgetText(name)),category};
+ const generic=/\b(restaurant|cafe|café|pizza|pizzeria|sushi|kebab|grillbar|takeaway|bager)\b/.test(both)?"Restaurant & takeaway":/\b(apotek|tandlæge|frisør|læge|optik)\b/.test(both)?"Sundhed & pleje":/\b(parkering|parking|taxa|taxi|benzin|ladestation|opladning)\b/.test(both)?"Transport & opladning":/\b(biograf|museum|teater|koncert)\b/.test(both)?"Underholdning":/\b(hotel|hostel|flybillet)\b/.test(both)?"Rejser":/\b(donation|indsamling)\b/.test(both)?"Gaver & donationer":"Øvrigt";
+ const cleaned=t.replace(/\b(?:visa|mastercard|kortkøb|kortbetaling|kort|mobilepay|betalingsservice|pbs|betaling|faktura|purchase|refund|refusion|tilbagebetaling)\b/g," ").replace(/\b\d+\b/g," ").trim().replace(/\s+/g," ");
+ const party=(r.party||"").trim(),name=party&&p.length>2?party:cleaned?cleaned.charAt(0).toUpperCase()+cleaned.slice(1):r.name||"Ukendt";
+ return {merchant:name.slice(0,150),merchantId:hash("merchant:"+ (p||cleaned||t)),category:generic};
+}
+function spendRecord(r:any){
+ const m=spendMerchant(r);return {id:r.key,date:r.date,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,description:(r.bankText||r.name||"").slice(0,500),transfer:!!r.transfer,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
+}
+async function cacheSpending(u:string,d:any,result:any){
+ const from=result.requestedFrom,to=monthAt(monthIndex(result.to));
+ const previous=await rpc("l2c_spending_get",{p_owner:u,p_from:from,p_to:to});
+ const months=new Map<string,any>();
+ for(const p of previous||[]){const old=unseal(p.state);months.set(p.month,{...old,rows:new Map((old.rows||[]).map((r:any)=>[r.id,r]))});}
+ // Preserve prior observed entries if a bank returns only a shorter lookback.
+ for(const r of result.all){const m=monthAt(monthIndex(r.date));if(!months.has(m))months.set(m,{rows:new Map(),from:null,to:null});
+  const b=months.get(m);b.rows.set(r.key,spendRecord(r));b.from=b.from&&b.from<r.date?b.from:r.date;b.to=b.to&&b.to>r.date?b.to:r.date;}
+ const batch=[...months].map(([month,b])=>({month,state:seal({rows:[...b.rows.values()],from:b.from,to:b.to,checkedThrough:result.to,skipped:result.skipped,unidentified:result.unidentified})}));
+ if(batch.length&&!await rpc("l2c_spending_put",{p_owner:u,p_revision:d.revision+1,p_months:batch}))throw new SafeError(409,"Budgettet er opdateret, men forbrug blev ikke gemt. Synkronisér igen.");
+}
+function spendRange(input:any){
+ const today=budgetToday(),valid=(s:any)=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;
+ const from=valid(input.from)?input.from:monthAt(monthIndex(today)),to=valid(input.to)?input.to:today;
+ if(from>to||to>today||monthIndex(to)-monthIndex(from)>23)throw new SafeError(400,"Vælg en periode på højst 24 måneder frem til i dag.");
+ return {from,to};
+}
+function spendView(state:any,rows:any[],ledger:any,range:any){
+ const fixed=new Set((state.agreements||[]).flatMap((a:any)=>(a.samples||[]).map((r:any)=>r.key)));
+ const receipts=new Set((ledger.rows||[]).filter((r:any)=>r.confirmed&&r.fingerprint).map((r:any)=>r.fingerprint));
+ const rules=state.spendRules||{},overrides=state.spendOverrides||{};
+ const accounts=new Map<string,number>(),seen=new Set<string>(),out=[];
+ const merchantPurchases=new Set(rows.filter(r=>r.amount>0&&!r.transfer&&!fixed.has(r.id)).map(r=>r.merchantId));
+ for(const r of rows){
+  if(seen.has(r.id)||r.date<range.from||r.date>range.to)continue;seen.add(r.id);accounts.set(r.accountId,r.account);
+  if(fixed.has(r.id))continue;
+  const cat=overrides[r.id]||rules[r.merchantId]||r.category;
+  const excluded=cat==="Ikke forbrug"||r.transfer&&!overrides[r.id]&&!rules[r.merchantId];
+  if(r.amount<0&&!(r.refund&&merchantPurchases.has(r.merchantId)))continue;
+  out.push({...r,category:cat,excluded,alreadyBudgeted:receipts.has(r.id)});
+ }
+ return {rows:out.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)),accounts:[...accounts].map(([id,n])=>({id,name:"Konto "+n}))};
+}
+async function spendingAction(u:string,input:any){
+ const d=await budgetRead(u),action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
+ if(action==="spend_enable"){
+  if(!conn.connected)throw new SafeError(409,"Forbind banken først.");
+  d.state.spendingEnabled=true;await budgetSave(u,d);
+  return {enabled:true,connected:true};
+ }
+ if(action==="spend_disable"){
+  if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
+  d.state.spendingEnabled=false;d.state.spendRules={};d.state.spendOverrides={};await budgetSave(u,d);
+  if(!await rpc("l2c_spending_clear",{p_owner:u,p_revision:d.revision+1}))throw new SafeError(409,"Forbrug er slået fra, men sletning skal forsøges igen.");
+  return {enabled:false,connected:!!conn.connected};
+ }
+ if(!d.state.spendingEnabled)return {enabled:false,connected:!!conn.connected};
+ const range=spendRange(input);
+ const cache=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(range.from)),p_to:monthAt(monthIndex(range.to))});
+ const decoded=(cache||[]).map((p:any)=>({...unseal(p.state),month:p.month,updated:p.updated}));
+ const rows=decoded.flatMap((p:any)=>p.rows||[]);
+ const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+ if(action==="spend_category"){
+  const r=rows.find((x:any)=>x.id===input.id);
+  if(!r||!spendCategories.includes(input.category))throw new SafeError(400,"Vælg en gyldig kategori.");
+  if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
+  if(input.scope==="merchant"){d.state.spendRules=d.state.spendRules||{};d.state.spendRules[r.merchantId]=input.category;}
+  else{d.state.spendOverrides=d.state.spendOverrides||{};d.state.spendOverrides[r.id]=input.category;}
+  await budgetSave(u,d);
+ }else if(action!=="spend_status")throw new SafeError(400,"Ukendt forbrugshandling.");
+ const combined=unifiedLedger(d.state,ledger,monthAt(monthIndex(budgetToday())),budgetToday());
+ const sameMonth=monthIndex(range.from)===monthIndex(range.to)&&range.from===monthAt(monthIndex(range.from));
+ const b=monthIndex(range.from)===monthIndex(budgetToday())?combined.projection:combined.history.find((x:any)=>x.month===monthAt(monthIndex(range.from)));
+ return {enabled:true,connected:!!conn.connected,...spendView(d.state,rows,ledger,range),categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,allowance:sameMonth&&b?b.income-b.expense-b.savings:null,allowanceProjected:monthIndex(range.from)===monthIndex(budgetToday()),skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+}
+
 async function budgetSync(u:string,months:number,automatic=false){
  const d=await budgetRead(u);if(automatic&&(!d.auto||!d.revision))return null;
  if(automatic&&d.state.lastSync&&Date.now()-Date.parse(d.state.lastSync)<20*3600000)return null;
@@ -406,7 +494,9 @@ async function budgetSync(u:string,months:number,automatic=false){
  const refreshed=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText&&!hadText.has(r.key)).map((r:any)=>r.key)));
  d.state.lastFetch.newSuggestions=d.state.suggestions.filter((a:any)=>!before.has(a.id)).length;
  d.state.lastFetch.newDescriptions=refreshed.size;
- await budgetSave(u,d);return d;
+ await budgetSave(u,d);
+ if(d.state.spendingEnabled)await cacheSpending(u,d,result);
+ return d;
 }
 async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
@@ -482,6 +572,7 @@ Deno.serve(async(req:Request)=>{
   const input=await req.json();const action=input?.action;
   if(action==="status")return json(await rpc("l2c_bank_status",{p_owner:u}));
   if(typeof action==="string"&&action.startsWith("budget_"))return json(await budgetAction(u,input));
+  if(typeof action==="string"&&action.startsWith("spend_"))return json(await spendingAction(u,input));
   if(action==="preview")return json(await preview(u,input.month));
   if(action==="apply_import")return json(await applyImport(u,input));
   if(action==="start"){
