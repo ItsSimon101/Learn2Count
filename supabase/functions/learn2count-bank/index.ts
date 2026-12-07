@@ -705,7 +705,8 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const netLedger=ledgerRefunds(ledger,analysis),bank=balanceSummary(d.state,await balanceSessionTag(u,connected),connected);
  const conn=await rpc("l2c_bank_status",{p_owner:u});
  const result=cycleResult(d.state,netLedger,selected,today,await cycleReceipts(u,ledger,info));
- return {...view,...result,financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,archive.rows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ const bankHistory=historicalCash(d.state,archive,ledger,result.cycle,today,analysis,bank);
+ return {...view,...result,bankHistory,financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,archive.rows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -976,6 +977,65 @@ function periodSpendingHistory(state,archive,ledger,info,today,analysis){
   return {month:p.month,from:p.from,to:p.to,open:!!p.open,complete,total:view.rows.filter(r=>!r.excluded&&!r.alreadyBudgeted).reduce((n,r)=>n+minor(r.amount),0)/100};
  }).filter(Boolean);
 }
+
+// Actual cash history is deliberately separate from the forecast/approved budget ledger.
+// Each raw booked movement is used exactly once. Unknown receipts are cash receipts,
+// not asserted salary or earned income; financing and internal moves stay outside ordinary totals.
+function historicalCash(state,archive,ledger,info,today,analysis,bank){
+ const periods=periodSpendingHistory(state,archive,ledger,info,today,analysis);
+ const keys=financingKeys(state),internal=internalKeySet(state),fixed=new Map(),manual=new Map();
+ for(const a of state.agreements||[])if(a.method!=="net")for(const x of a.samples||[])if(!keys.has(x.key))fixed.set(x.key,a.kind);
+ for(const a of state.agreements||[])if(a.method==="net")for(const x of a.samples||[])if(!keys.has(x.key))fixed.set(x.key,"income");
+ for(const r of ledger.rows||[])if(r.confirmed&&r.fingerprint&&!keys.has(r.fingerprint))manual.set(r.fingerprint,r.kind);
+ const kindOf=r=>fixed.get(r.id)||manual.get(r.id);
+ const category=r=>(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
+ const linked=analysis?.links||new Map();
+ const rowsByPeriod=new Map(periods.map(p=>[p.month,{...p,income:0,expense:0,savings:0,spending:0,otherCredits:0,otherDebits:0,rawMovement:0,internalMovement:0,financingMovement:0,refundTiming:0,count:0}]));
+ const periodOf=date=>periods.find(p=>date>=p.from&&date<=p.to);
+ const target=date=>{const p=periodOf(date);return p?rowsByPeriod.get(p.month):null;};
+ const add=(p,k,n)=>{if(p)p[k]+=n;};
+ const seen=new Set();
+ for(const r of archive.rows||[]){
+  if(!r.id||seen.has(r.id)||!Number.isFinite(r.amount))continue;seen.add(r.id);
+  const p=target(r.date);if(!p)continue;
+  const n=-minor(r.amount);p.rawMovement+=n;p.count++;
+  if(keys.has(r.id)){p.financingMovement+=n;continue;}
+  const kind=kindOf(r),isInternal=internal.has(r.id)||r.transfer||r.possibleInternal;
+  if(isInternal){
+   // Approved savings allocations are a budget reduction, not a second cash outflow.
+   if(kind==="savings"&&n<0&&!r.possibleInternal)p.savings-=n;
+   p.internalMovement+=n;continue;
+  }
+  const link=linked.get(r.id);
+  if(link&&n>0&&!keys.has(link.original.id)){
+   const original=target(link.original.date);
+   // Restate the original purchase; if outside retained history use booking period.
+   const dest=original||p,field=link.moved?"expense":"spending";
+   add(dest,field,-n);
+   if(dest!==p){p.refundTiming+=n;dest.refundTiming-=n;}
+   continue;
+  }
+  if(kind==="income"){p.income+=n;continue;}
+  if(kind==="expense"){p.expense-=n;continue;}
+  if(kind==="savings"){p.savings-=n;continue;}
+  if(n>0){p.otherCredits+=n;p.income+=n;}
+  else if(category(r)==="Ikke forbrug"){p.otherDebits-=n;p.expense-=n;}
+  else p.spending-=n;
+ }
+ const currentIds=new Set((bank?.accounts||[]).map(a=>a.id));
+ const cashRows=[...rowsByPeriod.values()].map(p=>{
+  const result=p.income-p.expense-p.savings-p.spending;
+  return {month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,income:p.income/100,expense:p.expense/100,savings:p.savings/100,spending:p.spending/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,result:result/100,rawMovement:p.rawMovement/100,internalMovement:p.internalMovement/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,adjustment:(p.rawMovement-result)/100};
+ });
+ const snapshot=state.lastFetch?.to||null;
+ const usable=bank?.enabled&&bank.bookedTotal!==null&&Number.isFinite(bank.bookedTotal)&&snapshot&&bank.accounts?.length===bank.expectedCount&&bank.accounts.every(a=>a.booked?.date===snapshot);
+ // Only a contiguous observed span ending at the same snapshot can support a derived opening.
+ const ordered=cashRows.slice().sort((a,b)=>a.from.localeCompare(b.from)),last=ordered.at(-1),first=ordered[0];
+ const contiguous=!!first&&last?.to===snapshot&&ordered.every((p,i)=>!i||cycleDay(ordered[i-1].to,1)===p.from)&&archive.rows.filter(r=>r.date>=first.from&&r.date<=snapshot).every(r=>currentIds.has(r.accountId));
+ const movement=ordered.reduce((n,p)=>n+minor(p.rawMovement),0);
+ return {periods:cashRows,balance:usable?bank.bookedTotal:null,asOf:usable?snapshot:null,from:first?.from||null,to:last?.to||null,opening:usable&&contiguous?(minor(bank.bookedTotal)-movement)/100:null,openingVerified:false};
+}
+
 function carryCashBaseline(state,result){
  const base=state.cashBaseline,snap=result.balanceData;
  if(!base?.complete||!snap||base.sessionTag!==snap.sessionTag||result.skipped||result.unidentified||result.requestedFrom>base.from||!snap.accounts.every(a=>a.booked&&a.booked.date===result.to)||snap.accounts.length!==snap.expectedCount)return;
