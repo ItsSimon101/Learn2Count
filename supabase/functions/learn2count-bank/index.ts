@@ -723,7 +723,10 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  for(const r of result.rows)if(privateAgreements.has(r.id))r.hasPrivate=true;
  for(const r of result.manual)if(privateManual.has(r.id))r.hasPrivate=true;
  const bankHistory=historicalCash(d.state,archive,ledger,result.cycle,today,analysis,bank);
- return {...view,...result,bankHistory,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,archive.rows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ const privateRows=new Map(archive.rows.filter(r=>privatePurchaseMask(d.state,r.id)!==null).map(r=>[r.id,r]));
+ const privatePurchases=Object.keys(d.state.privatePurchases||{}).filter(id=>privatePurchaseMask(d.state,id)!==null).map(id=>{const r=privateRows.get(id);return {id,date:r?.date||null,amount:r?.amount??null,privateMask:privatePurchaseMask(d.state,id)};}).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
+ const displayRows=archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)!==null?false:true);
+ return {...view,...result,bankHistory,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -1387,7 +1390,7 @@ async function budgetAction(u:string,input:any){
  }
  const d=await budgetRead(u);
  if(action==="budget_status")return await unifiedView(u,d,input.month,!!conn.connected);
- if(action==="budget_net_candidates"){const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);return {groups:netCandidates(rows,d.state,input.query),enabled:!!d.state.spendingEnabled};}
+ if(action==="budget_net_candidates"){const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);const ledger=await rpc("l2c_budget_ledger",{p_owner:u}),analysis=refundMatches(d.state,rows,ledger);const displayRows=rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)===null);return {groups:netCandidates(displayRows,d.state,input.query),enabled:!!d.state.spendingEnabled};}
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
  if(action==="budget_net_save"){
   const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);
@@ -1403,6 +1406,10 @@ async function budgetAction(u:string,input:any){
   const today=budgetToday(),archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today);rememberInternal(d.state,archive.rows);
   const info=cycleInfo(internalClean(d.state,{rows:[]}).state,today),selected=cycleSelect(info,input.month,today);
   changeFinancing(d.state,archive.rows,info,selected,today,input);
+ }
+ else if(action==="budget_reveal_purchase"){
+  if(typeof input.id!=="string"||!(/^[0-9a-f]{64}$/.test(input.id))||privatePurchaseMask(d.state,input.id)===null)throw new SafeError(404,"Det skjulte køb findes ikke.");
+  const flags={...(d.state.privatePurchases||{})};delete flags[input.id];d.state.privatePurchases=flags;
  }
  else if(action==="budget_remove_loan_equalization"){
   if(!reportingAdjustments(d.state).some(a=>a.id===input.id))throw new SafeError(404,"Udligningen findes ikke.");
