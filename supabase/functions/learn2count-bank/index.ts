@@ -218,7 +218,11 @@ async function collectBudget(u:string,months:number){
    const v=await eb("/accounts/"+a.uid+"/transactions?"+qs.toString());if(!Array.isArray(v?.transactions))throw new SafeError(502,"Banken returnerede ikke en gyldig liste.");
    for(const t of v.transactions){
     const r=normalized(t,ah,i+1,from,today);if(r===null)continue;if(r===false){skipped++;continue;}
-    const ident=budgetIdentity(t,r,ah);const x={...r,ident};const old=records.get(r.key);
+    const ident=budgetIdentity(t,r,ah);
+    const raw=Array.isArray(t.remittance_information)?t.remittance_information.filter((v:any)=>typeof v==="string").join("\n"):"";
+    const party=t.credit_debit_indicator==="DBIT"?t.creditor?.name:t.debtor?.name;
+    const bankText=raw|| (typeof party==="string"?party:"");
+    const x={...r,ident,bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
     if(old&&(old.date!==r.date||old.amount!==r.amount||old.name!==r.name))ambiguous.add(r.key);
     else if(!old)records.set(r.key,x);
     if(records.size>16000)throw new SafeError(422,"Historikken er for omfattende til én hentning.");
@@ -235,6 +239,7 @@ async function collectBudget(u:string,months:number){
  const dates=all.map(x=>x.date).sort();
  return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified};
 }
+function budgetSample(r:any){return {key:r.key,date:r.date,amount:Math.abs(r.amount),bankText:r.bankText??null,textTruncated:!!r.textTruncated,textSource:r.textSource??null};}
 function mergeBudget(state:any,result:any){
  const by=new Map<string,any[]>();
  // Preserve previously approved/ignored identities; never silently create a second
@@ -255,14 +260,13 @@ function mergeBudget(state:any,result:any){
  }
  const minimum=monthAt(monthIndex(result.to)-23);
  for(const a of state.agreements){
-  if(!a.active)continue;
   const rows=by.get(a.id)||[],byMonth=new Map<number,any[]>();
   for(const r of rows){const m=monthIndex(r.date);if(((m-a.anchor)%a.cadence+a.cadence)%a.cadence!==0||r.transfer&&a.kind!=="savings")continue;const arr=byMonth.get(m)||[];arr.push(r);byMonth.set(m,arr);}
   const samples=new Map(a.samples.filter((r:any)=>r.date>=minimum).map((r:any)=>[monthIndex(r.date),r]));
   a.uncertain=(a.uncertain||[]).filter((m:string)=>m<result.requestedFrom);
   for(const [m,rs] of byMonth){if(rs.length!==1){a.uncertain.push(monthAt(m));continue;}const r=rs[0],old:any=samples.get(m);
    if(old&&old.key!==r.key){a.uncertain.push(monthAt(m));continue;}
-   samples.set(m,{key:r.key,date:r.date,amount:Math.abs(r.amount)});
+   samples.set(m,budgetSample(r));
   }
   a.samples=[...samples.values()].sort((x:any,y:any)=>x.date.localeCompare(y.date));
  }
@@ -274,16 +278,25 @@ function mergeBudget(state:any,result:any){
   if(!cadence)continue;
   const sorted=rs.sort((a,b)=>a.date.localeCompare(b.date)),last=sorted[sorted.length-1];
   if(monthIndex(result.to)-monthIndex(last.date)>(rs.length===1?1:cadence+1))continue;
-  const samples=sorted.map(r=>({key:r.key,date:r.date,amount:Math.abs(r.amount)}));
+  const samples=sorted.map(budgetSample);
   suggestions.push({id,name:last.ident.name,kind:last.amount>0?"income":rs.some(r=>r.transfer)?"savings":"expense",transfer:rs.some(r=>r.transfer),cadence,anchor:monthIndex(last.date),samples,active:true,uncertain:[]});
  }
  // Preserve existing proposals from long-history analysis when a short daily window cannot establish their interval.
  const merged=new Map(state.suggestions.filter((a:any)=>!already.has(a.id)).map((a:any)=>[a.id,a]));
- for(const a of suggestions){const old:any=merged.get(a.id);if(!old||a.samples.length>=old.samples.length)merged.set(a.id,a);}
+ for(const a of suggestions){const old:any=merged.get(a.id);
+  if(!old){merged.set(a.id,a);continue;}
+  const samples=new Map(old.samples.map((r:any)=>[r.key,r]));
+  for(const sample of a.samples)samples.set(sample.key,sample);
+  merged.set(a.id,{...(a.samples.length>=old.samples.length?a:old),samples:[...samples.values()].sort((x:any,y:any)=>x.date.localeCompare(y.date)).slice(-24)});
+ }
+ // Refresh original text even if the short sync window is insufficient to re-detect cadence.
+ const fetched=new Map(result.all.map((r:any)=>[r.key,r]));
+ for(const a of merged.values())a.samples=a.samples.map((r:any)=>{const fresh:any=fetched.get(r.key);return fresh?budgetSample(fresh):r;});
  state.suggestions=[...merged.values()].slice(0,120);
  state.lastSync=new Date().toISOString();state.coverage=state.coverage&&state.coverage<result.from?state.coverage:result.from||state.coverage;state.skipped=result.skipped;state.unidentified=result.unidentified;
  return state;
 }
+function budgetEvidence(a:any){return (a.samples||[]).map((r:any)=>({date:r.date,amount:r.amount,bankText:r.bankText??null,textTruncated:!!r.textTruncated,textSource:r.textSource??null})).reverse();}
 function budgetView(d:any,m:unknown,connected:boolean){
  const today=budgetToday(),selected=typeof m==="string"&&/^\d{4}-(0[1-9]|1[0-2])-01$/.test(m)?m:monthAt(monthIndex(today));
  const mi=monthIndex(selected);
@@ -293,10 +306,90 @@ function budgetView(d:any,m:unknown,connected:boolean){
   const uncertain=(a.uncertain||[]).includes(selected);
   return {id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected,actual:uncertain?null:actual?.amount??null,uncertain,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,override:a.override??null};
  });
- const suggestions=d.state.suggestions.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected:median(a.samples.slice(-3).map((x:any)=>x.amount)),count:a.samples.length,transfer:!!a.transfer,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1}));
- const agreements=d.state.agreements.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,active:a.active,override:a.override??null}));
+ const suggestions=d.state.suggestions.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected:median(a.samples.slice(-3).map((x:any)=>x.amount)),count:a.samples.length,transfer:!!a.transfer,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1,samples:budgetEvidence(a)}));
+ const agreements=d.state.agreements.map((a:any)=>({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,active:a.active,override:a.override??null,samples:budgetEvidence(a)}));
  return {month:selected,rows,suggestions,agreements,auto:d.auto,connected,lastSync:d.state.lastSync,coverage:d.state.coverage,skipped:d.state.skipped,unidentified:d.state.unidentified||0};
 }
+
+function unifiedName(v:unknown){return String(v??"").normalize("NFKC").trim().toLocaleLowerCase("da-DK").replace(/\s+/g," ");}
+function unifiedLedger(state:any,ledger:any,selected:string,today:string){
+ const now=monthAt(monthIndex(today)),selectedIndex=monthIndex(selected);
+ const manual=Array.isArray(ledger.rows)?ledger.rows:[],all=state.agreements||[],months=new Map<string,any>(),matched=new Map<string,string>(),collisions=new Set<string>();
+ const links=state.ledgerLinks||{};
+ function bucket(m:string){let b=months.get(m);if(!b){b={month:m,income:0,expense:0,savings:0,pending:0};months.set(m,b);}return b;}
+ function add(b:any,k:string,n:number){if(["income","expense","savings"].includes(k))b[k]+=Math.round(n*100);}
+ const bankRows:any[]=[];
+ // Past bank payments are retained even if an agreement was subsequently paused.
+ for(const a of all){
+  const mi=selectedIndex,first=a.samples[0]?.date;
+  const actual=a.samples.find((x:any)=>monthIndex(x.date)===mi);
+  const due=((mi-a.anchor)%a.cadence+a.cadence)%a.cadence===0;
+  if(!actual&&(!a.active||!due||selected<now||!first))continue;
+  const prior=a.samples.filter((r:any)=>monthIndex(r.date)<mi).slice(-3);
+  const expected=a.override??median(prior.length?prior.map((r:any)=>r.amount):actual?[actual.amount]:a.samples.slice(-3).map((r:any)=>r.amount));
+  const uncertain=(a.uncertain||[]).includes(selected);
+  bankRows.push({id:a.id,name:a.name,kind:a.kind,cadence:a.cadence,expected,actual:uncertain?null:actual?.amount??null,uncertain,variable:new Set(a.samples.map((r:any)=>r.amount)).size>1});
+ }
+ const byMonth=new Map<string,any[]>();
+ for(const a of all)for(const x of a.samples||[]){
+  const m=monthAt(monthIndex(x.date));if(m>now||(a.uncertain||[]).includes(m))continue;
+  const list=byMonth.get(m)||[];list.push({a,x});byMonth.set(m,list);
+ }
+ for(const m of ledger.months||[])if(m<=now)bucket(m);
+ const manualByMonth=new Map<string,any[]>();for(const r of manual){const a=manualByMonth.get(r.month)||[];a.push(r);manualByMonth.set(r.month,a);}
+ const monthKeys=new Set([...byMonth.keys(),...manualByMonth.keys(),selected]);
+ const projections={income:0,expense:0,savings:0};
+ for(const m of monthKeys){
+  const list=manualByMonth.get(m)||[], actual=byMonth.get(m)||[], b=bucket(m), paired=new Set<string>(), usedBank=new Set<string>();
+  // Exact transaction receipts are authoritative even if the manual label was changed.
+  const possible=(r:any,a:any,x:any)=>r.fingerprint===x?.key||links[r.id]===a.id;
+  function pair(r:any,a:any){paired.add(r.id);usedBank.add(a.id);matched.set(r.id,a.id);}
+  for(const {a,x} of actual){
+   const candidates=list.filter(r=>!paired.has(r.id)&&possible(r,a,x));
+   for(const r of candidates)pair(r,a);
+  }
+  // An exact unique same-kind, same-name recurring row is a duplicate even when the amount varies.
+  // One-off rows also need the identical amount. Never guess on ambiguous names/amounts.
+  for(const {a,x} of actual){
+   if(usedBank.has(a.id))continue;
+   const names=new Set([unifiedName(a.name),unifiedName(x.bankText)].filter(Boolean));
+   const candidates=list.filter(r=>!paired.has(r.id)&&r.kind===a.kind&&names.has(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(x.amount*100)));
+   if(candidates.length!==1)continue;
+   const r=candidates[0], reverse=actual.filter(({a:other,x:sample}:any)=>!usedBank.has(other.id)&&r.kind===other.kind&&[unifiedName(other.name),unifiedName(sample.bankText)].filter(Boolean).includes(unifiedName(r.name))&&(r.recurring||Math.round(Number(r.amount)*100)===Math.round(sample.amount*100)));
+   if(reverse.length===1)pair(r,a);
+  }
+  if(m<=now)for(const {a,x} of actual)add(b,a.kind,x.amount);
+  const forecast=m===selected?bankRows:[];
+  // For future/unpaid agreements, matching recurring manual entries provide the confirmation if present,
+  // otherwise the automatic estimate is used only once.
+  for(const a of forecast){
+   if(a.actual!==null)continue;
+   const explicit=list.filter(r=>!paired.has(r.id)&&links[r.id]===a.id);
+   const names=list.filter(r=>!paired.has(r.id)&&r.recurring&&r.kind===a.kind&&unifiedName(r.name)===unifiedName(a.name));
+   const candidates=explicit.length?explicit:names;
+   if(candidates.length===1&&forecast.filter(z=>z.id!==a.id&&z.kind===a.kind&&unifiedName(z.name)===unifiedName(a.name)).length===0){
+    const r=candidates[0];pair(r,a);
+    if(r.confirmed){a.actual=Number(r.amount);a.manualConfirmation=true;if(m<=now)add(b,a.kind,a.actual);}
+   }
+  }
+  for(const r of list){
+   if(paired.has(r.id))continue;
+   if(m<=now){if(r.confirmed)add(b,r.kind,Number(r.amount));else b.pending++;}
+   if(m===selected)add(projections,r.kind,Number(r.amount));
+   if(actual.some(({a,x}:any)=>a.kind===r.kind&&Math.round(x.amount*100)===Math.round(Number(r.amount)*100))||forecast.some(a=>a.kind===r.kind&&Math.round((a.actual??a.expected)*100)===Math.round(Number(r.amount)*100)))collisions.add(r.id);
+  }
+  if(m===selected)for(const a of forecast)add(projections,a.kind,a.actual??a.expected);
+ }
+ const history=[...months.values()].filter(b=>b.month<=now).sort((a,b)=>b.month.localeCompare(a.month)).map(b=>({...b,income:b.income/100,expense:b.expense/100,savings:b.savings/100}));
+ const selectedManual=manual.filter(r=>r.month===selected).map(r=>({id:r.id,name:r.name,kind:r.kind,amount:Number(r.amount),confirmed:r.confirmed,recurring:r.recurring,matched:matched.get(r.id)??null,possibleDuplicate:collisions.has(r.id),explicit:links[r.id]??null}));
+ return {rows:bankRows,history,manual:selectedManual,projection:{income:projections.income/100,expense:projections.expense/100,savings:projections.savings/100},matchedCount:matched.size,possibleDuplicates:collisions.size};
+}
+async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
+ const view=budgetView(d,m,connected);
+ const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+ return {...view,...unifiedLedger(d.state,ledger,view.month,budgetToday())};
+}
+
 async function budgetSync(u:string,months:number,automatic=false){
  const d=await budgetRead(u);if(automatic&&(!d.auto||!d.revision))return null;
  if(automatic&&d.state.lastSync&&Date.now()-Date.parse(d.state.lastSync)<20*3600000)return null;
@@ -307,12 +400,25 @@ async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(action==="budget_sync"){
   const months=[3,6,12].includes(input.months)?input.months:12;
-  const d=await budgetSync(u,months);return budgetView(d,input.month,true);
+  const d=await budgetSync(u,months);return await unifiedView(u,d,input.month,true);
  }
  const d=await budgetRead(u);
- if(action==="budget_status")return budgetView(d,input.month,!!conn.connected);
+ if(action==="budget_status")return await unifiedView(u,d,input.month,!!conn.connected);
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
  if(action==="budget_auto"){if(typeof input.enabled!=="boolean")throw new SafeError(400,"Ugyldigt valg.");d.auto=input.enabled;}
+ else if(action==="budget_link"){
+  if(!uuid(input.row))throw new SafeError(400,"Ugyldig post.");
+  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+  const r=ledger.rows.find((x:any)=>x.id===input.row);
+  if(!r)throw new SafeError(404,"Posten findes ikke.");
+  d.state.ledgerLinks=d.state.ledgerLinks||{};
+  if(input.id===null)delete d.state.ledgerLinks[r.id];
+  else {
+   const a=d.state.agreements.find((x:any)=>x.id===input.id&&x.kind===r.kind);
+   if(!a)throw new SafeError(400,"Vælg en aftale med samme type.");
+   d.state.ledgerLinks[r.id]=a.id;
+  }
+ }
  else if(action==="budget_decide"){
   const i=d.state.suggestions.findIndex((a:any)=>a.id===input.id);if(i<0)throw new SafeError(409,"Forslaget er ændret. Opdatér budgettet.");
   const a=d.state.suggestions[i];
@@ -331,7 +437,7 @@ async function budgetAction(u:string,input:any){
   if(typeof input.name==="string"&&input.name.trim())a.name=input.name.trim().slice(0,100);
   if(input.override===null)a.override=null;else if(typeof input.override==="number"&&Number.isFinite(input.override)&&input.override>0&&input.override<1e9)a.override=Math.round(input.override*100)/100;
  }else throw new SafeError(400,"Ukendt budgethandling.");
- await budgetSave(u,d);return budgetView(d,input.month,true);
+ await budgetSave(u,d);return await unifiedView(u,d,input.month,true);
 }
 
 Deno.serve(async(req:Request)=>{
