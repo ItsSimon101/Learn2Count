@@ -103,7 +103,9 @@ async function liveSession(u:string){
 async function preview(u:string,m:unknown){
  const {from,to}=monthRange(m);
  const scopeState=(await budgetRead(u)).state,excluded=excludedAccountIds(scopeState);
- const targets=await rpc("l2c_bank_import_targets",{p_owner:u,p_month:from});
+ const rawTargets=await rpc("l2c_bank_import_targets",{p_owner:u,p_month:from});
+ const privateLedger=excluded.size?await rpc("l2c_budget_ledger",{p_owner:u}):null,omit=new Set((privateLedger?.rows||[]).filter(r=>(scopeState.excludedReceiptKeys||[]).includes(r.fingerprint)).map(r=>r.id));
+ const targets=Array.isArray(rawTargets)?rawTargets.filter(r=>!omit.has(r.id)):rawTargets;
  const session=await liveSession(u);
  const info=await eb("/sessions/"+session.session_id);
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
@@ -336,7 +338,9 @@ function sharedScope(state,archive,ledger){
   return {...r,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,sharedBoundary:true};
  });
  const isPrivateSample=r=>privateKeys.has(r.key)||excluded.has(r.accountId);
- const source=(state.agreements||[]),financing=financingKeys(state);
+ const source=(state.agreements||[]),scopedFinancing=Object.fromEntries(Object.entries(state.financing||{}).filter(([id])=>!privateKeys.has(id)));
+ for(const a of Object.values(state.sharedFinancingTransfers||{}))if(a&&typeof a.id==="string"&&typeof a.date==="string"&&Number.isFinite(a.amount)&&!privateKeys.has(a.id)&&excluded.has(a.privateAccountId))scopedFinancing[a.id]={id:a.id,date:a.date,amount:a.amount,name:"Finansiering via privatkonto",derived:true};
+ const financing=new Set(Object.keys(scopedFinancing));
  const agreements=source.map(a=>({...a,samples:(a.samples||[]).filter(r=>!isPrivateSample(r)&&(a.method==="net"||!boundary.has(r.key)))})).filter(a=>a.samples.length>0);
  const claimed=new Set(agreements.filter(a=>a.method==="net").flatMap(a=>a.samples.map(r=>r.key)));
  // Preserve a previously configured net contribution when its shared-side row matches the selected counterparty.
@@ -349,7 +353,7 @@ function sharedScope(state,archive,ledger){
  if(boundaryRows.length)agreements.push({id:"shared-private-net",name:"Overførsler fra/til privatkonto (netto)",kind:"income",method:"net",netGroups:[],active:true,cadence:1,anchor:monthIndex(boundaryRows.at(-1).date),samples:boundaryRows.map(netSample),uncertain:[],override:null,transfer:false,derived:true});
  const excludedManualIds=(ledger.rows||[]).filter(r=>privateKeys.has(r.fingerprint)||boundary.has(r.fingerprint)).map(r=>r.id);
  const omit=new Set(excludedManualIds);
- const scoped={...state,agreements,suggestions:(state.suggestions||[]).map(a=>({...a,samples:(a.samples||[]).filter(r=>!isPrivateSample(r)&&!boundary.has(r.key))})).filter(a=>a.samples.length>0),internalTransferKeys:(state.internalTransferKeys||[]).filter(k=>!boundary.has(k)&&!privateKeys.has(k)),financing:Object.fromEntries(Object.entries(state.financing||{}).filter(([id])=>!privateKeys.has(id))),scopeSalaryReference:salary&&!agreements.some(a=>a.id===salary.id)?{id:salary.id,kind:"income",name:"Lønningsdag (privat reference)",method:"single",samples:salary.samples.map(r=>({date:r.date,amount:r.amount>0?1:0})),uncertain:salary.uncertain||[]}:null,sharedReporting:true};
+ const scoped={...state,agreements,suggestions:(state.suggestions||[]).map(a=>({...a,samples:(a.samples||[]).filter(r=>!isPrivateSample(r)&&!boundary.has(r.key))})).filter(a=>a.samples.length>0),internalTransferKeys:(state.internalTransferKeys||[]).filter(k=>!boundary.has(k)&&!privateKeys.has(k)),financing:scopedFinancing,scopeSalaryReference:salary&&!agreements.some(a=>a.id===salary.id)?{id:salary.id,kind:"income",name:"Lønningsdag (privat reference)",method:"single",samples:salary.samples.map(r=>({date:r.date,amount:r.amount>0?1:0})),uncertain:salary.uncertain||[]}:null,sharedReporting:true};
  return {state:scoped,archive:{...archive,rows:scopedRows},ledger:{...ledger,rows:(ledger.rows||[]).filter(r=>!omit.has(r.id))},excludedManualIds,excludedCount:excluded.size};
 }
 
@@ -1448,7 +1452,7 @@ async function budgetAction(u:string,input:any){
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
  if(action==="budget_net_save"){
   const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);
-  const scoped=sharedScope(d.state,{rows},{rows:[]});const a=makeNetAgreement(d.state,scoped.archive.rows,input,budgetToday());
+  const scoped=sharedScope(d.state,{rows},{rows:[]});const a=makeNetAgreement(d.state,scoped.archive.rows.filter(r=>!financingKeys(scoped.state).has(r.id)),input,budgetToday());
   d.state.agreements=d.state.agreements.filter(x=>x.id!==a.id);d.state.agreements.push(a);
   const keys=netKeys(d.state);d.state.suggestions=d.state.suggestions.filter(x=>!x.samples.some(r=>keys.has(r.key)));
  }
@@ -1459,11 +1463,11 @@ async function budgetAction(u:string,input:any){
  else if(action==="budget_financing"){
   const today=budgetToday(),archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today);rememberInternal(d.state,archive.rows);
   const info=cycleInfo(internalClean(d.state,{rows:[]}).state,today),selected=cycleSelect(info,input.month,today);
-  changeFinancing(d.state,sharedScope(d.state,archive,{rows:[]}).archive.rows,info,selected,today,input);
+  const scope=sharedScope(d.state,archive,{rows:[]});if(scope.state.financing?.[input.id]?.derived)throw new SafeError(409,"Denne finansiering følger kontoafgrænsningen.");changeFinancing(d.state,scope.archive.rows.filter(r=>!scope.state.financing?.[r.id]?.derived),info,selected,today,input);
  }
  else if(action==="budget_restore_shared_accounts"){
   if(input.confirm!==true)throw new SafeError(400,"Bekræft ændringen.");
-  d.state.excludedAccountIds=[];delete d.state.excludedReceiptKeys;delete d.state.cashBaseline;delete d.state.closedCash;
+  d.state.excludedAccountIds=[];delete d.state.excludedReceiptKeys;delete d.state.sharedFinancingTransfers;delete d.state.cashBaseline;delete d.state.closedCash;
  }
  else if(action==="budget_reveal_purchase"){
   if(typeof input.id!=="string"||!(/^[0-9a-f]{64}$/.test(input.id))||privatePurchaseMask(d.state,input.id)===null)throw new SafeError(404,"Det skjulte køb findes ikke.");
