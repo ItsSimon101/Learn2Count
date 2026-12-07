@@ -676,10 +676,12 @@ async function cycleReceipts(u,ledger,info){
 
 // Explicit, owner-authorized one-off reporting corrections. Never add to bank transactions.
 function reportingAdjustments(state){
- if(state.sharedReporting)return []; // prior all-account equalization is not a shared-account receipt
- const a=state.loanEqualization;
- if(!a||typeof a.id!=="string"||!/^loan-equalization-\d{4}-\d{2}$/.test(a.id)||typeof a.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(a.date)||!Number.isFinite(a.amount)||Math.abs(a.amount)>=1e9)return [];
- return [{id:a.id,date:a.date,name:"Udligning efter lån",amount:a.amount,createdAt:a.createdAt}];
+ const scope=[...excludedAccountIds(state)].sort().join("|");
+ const a=scope?state.sharedLoanEqualization:null;
+ const correction=scope?(a?.scope===scope?a:null):state.loanEqualization;
+ const entry=correction;
+ if(!entry||typeof entry.id!=="string"||!/^loan-equalization-\d{4}-\d{2}$/.test(entry.id)||typeof entry.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(entry.date)||!Number.isFinite(entry.amount)||Math.abs(entry.amount)>=1e9)return [];
+ return [{id:entry.id,date:entry.date,name:"Udligning efter lån",amount:entry.amount,createdAt:entry.createdAt}];
 }
 function reportingMonth(a,info){return info.ready?cyclePeriod(info,a.date)?.month:monthAt(monthIndex(a.date));}
 
@@ -794,7 +796,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const privateRows=new Map(archive.rows.filter(r=>privatePurchaseMask(d.state,r.id)!==null).map(r=>[r.id,r]));
  const privatePurchases=Object.keys(d.state.privatePurchases||{}).filter(id=>privatePurchaseMask(d.state,id)!==null&&(!scope.excludedCount||privateRows.has(id))).map(id=>{const r=privateRows.get(id);return {id,date:r?.date||null,amount:r?.amount??null,privateMask:privatePurchaseMask(d.state,id)};}).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
  const displayRows=archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)!==null?false:true);
- return {...view,...result,bankHistory,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ return {...view,...result,bankHistory,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -1493,7 +1495,7 @@ async function budgetAction(u:string,input:any){
  }
  else if(action==="budget_remove_loan_equalization"){
   if(!reportingAdjustments(d.state).some(a=>a.id===input.id))throw new SafeError(404,"Udligningen findes ikke.");
-  delete d.state.loanEqualization;
+  if(excludedAccountIds(d.state).size)delete d.state.sharedLoanEqualization;else delete d.state.loanEqualization;
  }
  else if(action==="budget_finance_settings"){saveFinanceSettings(d.state,input);}
  else if(action==="budget_cycle"){
