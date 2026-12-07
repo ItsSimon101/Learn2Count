@@ -821,6 +821,8 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  for(const r of result.rows)if(privateAgreements.has(r.id))r.hasPrivate=true;
  for(const r of result.manual)if(privateManual.has(r.id))r.hasPrivate=true;
  const bankHistory=historicalCash(d.state,archive,ledger,result.cycle,today,analysis,bank);
+ const sourceNames=rawState.netSourceNames||{};
+ for(const a of view.agreements){const label=sourceNames[a.id];if(a.derived&&typeof label==="string"&&label.trim()&&label.length<=100){a.name=label;const row=result.rows.find(r=>r.id===a.id);if(row)row.name=label;}}
  const privateRows=new Map(archive.rows.filter(r=>privatePurchaseMask(d.state,r.id)!==null).map(r=>[r.id,r]));
  const privatePurchases=Object.keys(d.state.privatePurchases||{}).filter(id=>privatePurchaseMask(d.state,id)!==null&&(!scope.excludedCount||privateRows.has(id))).map(id=>{const r=privateRows.get(id);return {id,date:r?.date||null,amount:r?.amount??null,privateMask:privatePurchaseMask(d.state,id)};}).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
  const displayRows=archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)!==null?false:true);
