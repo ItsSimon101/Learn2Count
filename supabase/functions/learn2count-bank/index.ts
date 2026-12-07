@@ -167,6 +167,11 @@ function budgetText(x:unknown){return String(x||"").normalize("NFKC").toLowerCas
 function budgetIdentity(t:any,r:any,accountHash:string){
  const party=t.credit_debit_indicator==="DBIT"?t.creditor?.name:t.debtor?.name;
  const text=budgetText(r.name),p=budgetText(party);
+ const legacyId=hash(JSON.stringify([accountHash,r.amount>0?"in":"out",p,text]));
+ // Recognise the provider, not the changing invoice reference or amount.
+ // This is a candidate only; the owner still approves the agreement and interval.
+ const hiper=r.amount<0&&/(?:^|\s)hiper(?:\s|$)/.test(p+" "+text);
+ if(hiper)return {id:hash(JSON.stringify([accountHash,"out","provider","hiper"])),legacyId,name:"Hiper",card:false,direct:true,knownMonthly:true};
  if(!text||text==="bankpostering"||text.length<3)return null;
  const code=budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" "));
  // Do not assume a recurring card merchant is a bill. Repeated grocery/restaurant purchases are also excluded.
@@ -174,18 +179,20 @@ function budgetIdentity(t:any,r:any,accountHash:string){
  const direct=/\b(betalingsservice|direct debit|iddd|ddmc|ddbt|løn|salary|payroll|husleje|rent|abonnement)\b/.test(text+" "+code);
  const consumer=/\b(netto|rema 1000|rema|lidl|føtex|bilka|superbrugsen|coop|mcdonalds|burger king|wolt|just eat|takeaway|kiosk|circle k|7 eleven)\b/.test(text+" "+p);
  if(consumer)return null;
- const ident=hash(JSON.stringify([accountHash,r.amount>0?"in":"out",p,text]));
+ const ident=legacyId;
  return {id:ident,name:(typeof party==="string"&&party.trim()?party.trim().slice(0,100):r.name),card,direct};
 }
-function cadenceFor(samples:any[],direct:boolean,card:boolean){
+function cadenceFor(samples:any[],direct:boolean,card:boolean,knownMonthly=false){
  const m=samples.map(x=>monthIndex(x.date)).sort((a,b)=>a-b);
- if(new Set(m).size!==m.length||m.length<2)return 0;
+ if(new Set(m).size!==m.length)return 0;
+ if(knownMonthly&&m.length===1)return 1;
+ if(m.length<2)return 0;
  const gaps=m.slice(1).map((x,i)=>x-m[i]);const cadence=gaps[0];
  if(![1,3,6,12].includes(cadence)||gaps.some(g=>g!==cadence))return 0;
  const days=samples.map(x=>Number(x.date.slice(8,10)));
  const nearEnd=days.every(d=>d>=25),nearStart=days.every(d=>d<=8);
  if(!nearEnd&&!nearStart&&Math.max(...days)-Math.min(...days)>8)return 0;
- if(cadence===1&&m.length<3)return 0;
+ if(cadence===1&&m.length<3&&!direct&&!knownMonthly)return 0;
  if(card&&!direct&&m.length<4)return 0;
  // Even regular card payments are only suggestions, never automatically approved.
  return cadence;
@@ -230,7 +237,22 @@ async function collectBudget(u:string,months:number){
 }
 function mergeBudget(state:any,result:any){
  const by=new Map<string,any[]>();
- for(const r of result.all){if(!r.ident)continue;const a=by.get(r.ident.id)||[];a.push(r);by.set(r.ident.id,a);}
+ // Preserve previously approved/ignored identities; never silently create a second
+ // agreement for the same payment. Only migrate on an exact legacy or sample match.
+ const existing=[...state.agreements,...state.suggestions];
+ const ignored=new Set(state.ignored);
+ const aliases=new Map<string,Set<string>>();
+ for(const r of result.all){if(!r.ident?.legacyId)continue;
+  const matches=existing.filter((a:any)=>a.id===r.ident.legacyId||a.id===r.ident.id||a.samples.some((x:any)=>x.key===r.key));
+  const set=aliases.get(r.ident.id)||new Set<string>();
+  for(const a of matches)set.add(a.id);
+  if(ignored.has(r.ident.legacyId)||ignored.has(r.ident.id))set.add(ignored.has(r.ident.id)?r.ident.id:r.ident.legacyId);
+  aliases.set(r.ident.id,set);
+ }
+ for(const r of result.all){if(!r.ident)continue;const set=aliases.get(r.ident.id);
+  const id=set?.size===1?[...set][0]:set&&set.size>1?r.ident.legacyId:r.ident.id;
+  const a=by.get(id)||[];a.push(r);by.set(id,a);
+ }
  const minimum=monthAt(monthIndex(result.to)-23);
  for(const a of state.agreements){
   if(!a.active)continue;
@@ -248,10 +270,10 @@ function mergeBudget(state:any,result:any){
  const suggestions=[];
  for(const [id,rs] of by){
   if(already.has(id)||rs.some(r=>r.transfer)&&rs.some(r=>r.amount>0))continue;
-  const cadence=cadenceFor(rs,rs.some(r=>r.ident.direct),rs.some(r=>r.ident.card));
+  const cadence=cadenceFor(rs,rs.some(r=>r.ident.direct),rs.some(r=>r.ident.card),rs.some(r=>r.ident.knownMonthly));
   if(!cadence)continue;
   const sorted=rs.sort((a,b)=>a.date.localeCompare(b.date)),last=sorted[sorted.length-1];
-  if(monthIndex(result.to)-monthIndex(last.date)>cadence+1)continue;
+  if(monthIndex(result.to)-monthIndex(last.date)>(rs.length===1?1:cadence+1))continue;
   const samples=sorted.map(r=>({key:r.key,date:r.date,amount:Math.abs(r.amount)}));
   suggestions.push({id,name:last.ident.name,kind:last.amount>0?"income":rs.some(r=>r.transfer)?"savings":"expense",transfer:rs.some(r=>r.transfer),cadence,anchor:monthIndex(last.date),samples,active:true,uncertain:[]});
  }
