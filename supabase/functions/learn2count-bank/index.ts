@@ -952,17 +952,49 @@ function spendMerchant(r:any){
 function spendRecord(r:any){
  const m=spendMerchant(r);return {id:r.key,date:r.date,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,description:(r.bankText||r.name||"").slice(0,500),transfer:!!r.transfer,possibleInternal:!!r.possibleInternal,externalExact:!!r.externalExact,internalExact:!!r.internalExact,targetAccountId:r.targetAccountId||null,pairedAccountId:r.pairedAccountId||null,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
 }
-async function cacheSpending(u:string,d:any,result:any){
- const from=result.requestedFrom,to=monthAt(monthIndex(result.to));
- const previous=await rpc("l2c_spending_get",{p_owner:u,p_from:from,p_to:to});
- const months=new Map<string,any>();
- for(const p of previous||[]){const old=unseal(p.state);months.set(p.month,{...old,rows:new Map((old.rows||[]).map((r:any)=>[r.id,r]))});}
- // Preserve prior observed entries if a bank returns only a shorter lookback.
- for(const r of result.all){const m=monthAt(monthIndex(r.date));if(!months.has(m))months.set(m,{rows:new Map(),from:null,to:null});
-  const b=months.get(m);b.rows.set(r.key,spendRecord(r));b.from=b.from&&b.from<r.date?b.from:r.date;b.to=b.to&&b.to>r.date?b.to:r.date;}
- for(let i=monthIndex(from);i<=monthIndex(to);i++){const m=monthAt(i);if(!months.has(m))months.set(m,{rows:new Map(),from:null,to:null});}
- const batch=[...months].map(([month,b])=>({month,state:seal({rows:[...b.rows.values()],from:b.from,to:b.to,requestedFrom:from,checkedThrough:result.to,skipped:result.skipped,unidentified:result.unidentified})}));
- if(batch.length&&!await rpc("l2c_spending_put",{p_owner:u,p_revision:d.revision+1,p_months:batch}))throw new SafeError(409,"Budgettet er opdateret, men forbrug blev ikke gemt. Synkronisér igen.");
+function buildSyncArchive(previous,result,encodeRow,monthAt,monthIndex){
+ const from=monthAt(monthIndex(result.requestedFrom)),to=monthAt(monthIndex(result.to));
+ const destination=new Map(result.all.map(r=>[r.key,monthAt(monthIndex(r.date))]));
+ const months=new Map();
+ for(const p of previous){
+  const {month,...block}=p,rows=new Map();let changed=false;
+  for(const row of block.rows||[]){
+   if(destination.has(row.id)&&destination.get(row.id)!==month){changed=true;continue;}
+   rows.set(row.id,row);
+  }
+  if(changed||(month>=from&&month<=to))months.set(month,{...block,rows});
+ }
+ for(let i=monthIndex(from);i<=monthIndex(to);i++){
+  const m=monthAt(i);
+  if(!months.has(m))months.set(m,{rows:new Map()});
+  Object.assign(months.get(m),{requestedFrom:from,checkedThrough:result.to,skipped:result.skipped,unidentified:result.unidentified});
+ }
+ for(const r of result.all){
+  const m=destination.get(r.key);
+  if(!months.has(m))throw Error("Transaction outside requested archive range");
+  months.get(m).rows.set(r.key,encodeRow(r));
+ }
+ return [...months].sort(([a],[b])=>a.localeCompare(b)).map(([month,block])=>{
+  const rows=[...block.rows.values()],dates=rows.map(r=>r.date).sort();
+  return {month,block:{...block,rows,from:dates[0]||null,to:dates.at(-1)||null}};
+ });
+}
+function coversSpendingRange(blocks,from,to,monthAt,monthIndex,cycleDay){
+ const byMonth=new Map(blocks.map(b=>[b.month,b]));
+ for(let i=monthIndex(from);i<=monthIndex(to);i++){
+  const month=monthAt(i),b=byMonth.get(month),start=i===monthIndex(from)?from:month,end=i===monthIndex(to)?to:cycleDay(monthAt(i+1),-1);
+  if(!b||!b.requestedFrom||b.requestedFrom>start||!b.checkedThrough||b.checkedThrough<end||b.skipped||b.unidentified)return false;
+ }
+ return true;
+}
+async function saveSyncedBudget(u:string,d:any,result:any){
+ if(!d.state.spendingEnabled){await budgetSave(u,d);return;}
+ // Read the retained archive before saving; the revision check protects against concurrent writes.
+ const prior=await rpc("l2c_spending_get",{p_owner:u,p_from:"0001-01-01",p_to:"9999-12-01"});
+ if(!Array.isArray(prior))throw new SafeError(502,"Forbrugshistorikken kunne ikke læses. Intet er gemt.");
+ const previous=prior.map(p=>({...unseal(p.state),month:p.month}));
+ const batch=buildSyncArchive(previous,result,spendRecord,monthAt,monthIndex).map(x=>({month:x.month,state:seal(x.block)}));
+ if(!batch.length||!await rpc("l2c_sync_put",{p_owner:u,p_revision:d.revision,p_state:seal(d.state),p_auto:d.auto,p_months:batch}))throw new SafeError(409,"Budget og forbrug kunne ikke gemmes samlet. Synkronisér igen.");
 }
 function spendRange(input:any){
  const today=budgetToday(),valid=(s:any)=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;
@@ -1522,7 +1554,7 @@ async function spendingAction(u:string,input:any){
   }
   const old=previousFrom?await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(previousFrom)),p_to:monthAt(monthIndex(previousTo))}):[];
   const oldDecoded=(old||[]).map((p:any)=>({...unseal(p.state),month:p.month}));
-  if(previousFrom&&oldDecoded.length===monthIndex(previousTo)-monthIndex(previousFrom)+1){
+  if(previousFrom&&coversSpendingRange(oldDecoded,previousFrom,previousTo,monthAt,monthIndex,cycleDay)&&coversSpendingRange(decoded,range.from,range.to,monthAt,monthIndex,cycleDay)){
    const oldView=spendView(d.state,rows,ledger,{from:previousFrom,to:previousTo},analysis);
    comparison={from:previousFrom,to:previousTo,total:Math.round(oldView.rows.filter((r:any)=>!r.excluded).reduce((n:number,r:any)=>n+r.amount,0)*100)/100};
   }
@@ -1554,11 +1586,11 @@ async function budgetSync(u:string,months:number,automatic=false){
  const result=await collectBudget(u,months,d.state);
  d.state.cardCapability=result.cardCapability;
  if(!result.all.length){
-  if(result.balanceData&&!result.skipped&&!result.unidentified){
+  if(!result.skipped&&!result.unidentified){
    d.state.lastSync=new Date().toISOString();
    d.state.lastFetch={count:0,from:null,to:result.to,requestedFrom:result.requestedFrom,skipped:0,unidentified:0,newSuggestions:0,newDescriptions:0};
    carryCashBaseline(d.state,result);updateBalances(d.state,result);
-   await budgetSave(u,d);if(d.state.spendingEnabled)await cacheSpending(u,d,result);return d;
+   await saveSyncedBudget(u,d,result);return d;
   }
   throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");
  }
@@ -1576,8 +1608,7 @@ async function budgetSync(u:string,months:number,automatic=false){
  const refreshed=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText&&!hadText.has(r.key)).map((r:any)=>r.key)));
  d.state.lastFetch.newSuggestions=d.state.suggestions.filter((a:any)=>!before.has(a.id)).length;
  d.state.lastFetch.newDescriptions=refreshed.size;
- await budgetSave(u,d);
- if(d.state.spendingEnabled)await cacheSpending(u,d,result);
+ await saveSyncedBudget(u,d,result);
  return d;
 }
 async function budgetAction(u:string,input:any){
