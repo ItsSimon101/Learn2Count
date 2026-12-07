@@ -111,7 +111,15 @@ async function preview(u:string,m:unknown){
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
  const accounts=session.accounts.filter((a:any)=>uuid(a.uid));
  const accountTokens=new Map(),typesByUid=new Map(),accountIds=new Map();
- for(const a of accounts){const meta=info.accounts_data?.find((x:any)=>x.uid===a.uid),tokens=internalAccountTokens(meta?.account_id);typesByUid.set(a.uid,new Set(tokens.map(k=>k.split(":")[0])));if(meta?.identification_hash)accountIds.set(a.uid,hash("spend-account:"+meta.identification_hash));for(const token of tokens)accountTokens.set(token,a.uid);}
+ const cached=scopeState.accountMetadata?.tag===hash("balance-session:"+session.session_id)?scopeState.accountMetadata.entries||[]:[];
+ for(const a of accounts){
+  const meta=info.accounts_data?.find((x:any)=>x.uid===a.uid);
+  const id=meta?.identification_hash?hash("spend-account:"+meta.identification_hash):null;
+  const tokens=[...new Set([...internalAccountTokens(meta?.account_id),...(cached.find(x=>x.id===id)?.tokens||[])])];
+  typesByUid.set(a.uid,new Set(tokens.map(k=>k.split(":")[0])));
+  if(id)accountIds.set(a.uid,id);
+  for(const token of tokens){if(accountTokens.has(token)&&accountTokens.get(token)!==a.uid)accountTokens.set(token,null);else accountTokens.set(token,a.uid);}
+ }
  if(!accounts.length||accounts.length>12)throw new SafeError(422,"Antal konti kan ikke håndteres i denne version.");
  const candidates=new Map<string,any>(),ambiguous=new Set<string>();let skipped=0,unidentifiedAccounts=0,requestCount=0;
  for(let i=0;i<accounts.length;i++){
@@ -132,7 +140,12 @@ async function preview(u:string,m:unknown){
     if(row===null)continue;if(row===false){skipped++;continue;}
     const old=candidates.get(row.key);
     if(old&&(old.date!==row.date||old.amount!==row.amount||old.name!==row.name))ambiguous.add(row.key);
-    else if(!old)candidates.set(row.key,row);
+    else if(!old){
+     const bankText=Array.isArray(t.remittance_information)?t.remittance_information.join(" "):row.name;
+     const party=t.credit_debit_indicator==="DBIT"?t.creditor?.name:t.debtor?.name;
+     const r={...row,accountId:accountIds.get(a.uid),bankText,party,transferCode:budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" ")),...counterpartEvidence(t,a,accounts,accountTokens,typesByUid,accountIds,internalAccountTokens)};
+     candidates.set(row.key,{...r,category:spendMerchant(r).category,refund:spendRecord(r).refund});
+    }
     if(candidates.size>1800)throw new SafeError(422,"For mange posteringer til én hentning. Ingen er gemt.");
    }
    continuation=typeof result.continuation_key==="string"&&result.continuation_key?result.continuation_key:undefined;
@@ -144,12 +157,9 @@ async function preview(u:string,m:unknown){
  const all=[...candidates.values()];
  const seen=new Set(await rpc("l2c_bank_import_seen",{p_owner:u,p_keys:all.map(t=>t.key)}));
  // Use all fetched entries to identify possible cross-account transfers even when one side was already reviewed.
- const group=new Map<string,any[]>();
- for(const t of all){const k=t.date+"|"+Math.round(Math.abs(t.amount)*100);const a=group.get(k)||[];a.push(t);group.set(k,a);}
+ detectInternal(all,true);
  const rows=all.filter(t=>!seen.has(t.key)).map(t=>{
-  const others=(group.get(t.date+"|"+Math.round(Math.abs(t.amount)*100))||[]).filter(o=>o.account!==t.account&&o.amount===-t.amount);
-  const own=(group.get(t.date+"|"+Math.round(Math.abs(t.amount)*100))||[]).filter(o=>o.amount===t.amount);
-  const transfer=others.length===1&&own.length===1;
+  const transfer=!!t.transfer||!!t.possibleInternal;
   return {date:t.date,amount:t.amount,name:t.name,account:t.account,transfer,token:seal({type:"import-v1",owner:u,session:session.session_id,key:t.key,accountId:accountIds.get(accounts[t.account-1]?.uid)||null,date:t.date,amount:t.amount,name:t.name,expires:Date.now()+30*60000})};
  }).sort((a,b)=>a.date.localeCompare(b.date)||a.account-b.account||a.name.localeCompare(b.name));
  return {rows,targets,skipped,unidentifiedAccounts,reviewed:seen.size};
@@ -224,6 +234,16 @@ function internalAccountTokens(a){
  if(/^\d{14}$/.test(bban))tokens.add("dk:"+hash("internal-dk:"+bban));
  return [...tokens];
 }
+function counterpartEvidence(t,a,accounts,accountTokens,typesByUid,accountIds,internalAccountTokens){
+ const cp=t.credit_debit_indicator==="DBIT"?t.creditor_account:t.debtor_account;
+ const tokens=internalAccountTokens(cp);
+ const matched=new Set(tokens.map(k=>accountTokens.get(k)).filter(Boolean));
+ const collision=tokens.some(k=>accountTokens.has(k)&&!accountTokens.get(k));
+ const uid=matched.size===1&&!collision?[...matched][0]:null;
+ const internalExact=!!uid&&uid!==a.uid&&!!accountIds.get(uid);
+ const allIdentified=accounts.every(z=>tokens.some(k=>typesByUid.get(z.uid)?.has(k.split(":")[0])));
+ return {internalExact,externalExact:!!tokens.length&&allIdentified&&!tokens.some(k=>accountTokens.has(k)),targetAccountId:internalExact?accountIds.get(uid):null};
+}
 function transferClue(r){
  return /\b(?:overførsel|overfoersel|overforsel|kontooverførsel|kontooverfoersel|internal transfer|credit transfer|own account|egne konti|egen konto|mellem konti|budgetkonto|betalingskonto|opsparingskonto|book transfer|account transfer|xfer|book)\b/i.test([r.description,r.bankText,r.name,r.transferCode].filter(Boolean).join(" "));
 }
@@ -232,7 +252,7 @@ function clearPurchase(r){
  const cat=r.category||"";
  return !!r.refund|| (!!cat&&!["Øvrigt","Ikke forbrug"].includes(cat))||/\b(?:kortkøb|kortkoeb|kortbetaling|visa|mastercard|card purchase|card payment|pos purchase)\b/i.test([r.description,r.bankText,r.name].filter(Boolean).join(" "));
 }
-function detectInternal(rows){
+function detectInternal(rows,strict=false){
  const buckets=new Map(),edges=new Map();
  const account=r=>r.accountId||r.account;
  const signed=r=>Math.round(Number(r.amount)*100);
@@ -250,7 +270,7 @@ function detectInternal(rows){
    if(!r.internalExact||!r.targetAccountId)continue;
    const candidates=[];
    for(let delta=-3;delta<=3;delta++)for(const p of byDay.get(day(r)+delta)||[]){
-    if(p===r||p.transfer||p.externalExact||clearPurchase(p)||account(p)!==r.targetAccountId||signed(p)!==-signed(r))continue;
+    if(p===r||p.transfer||p.externalExact||clearPurchase(p)||account(p)!==r.targetAccountId||signed(p)!==-signed(r)||(p.targetAccountId&&p.targetAccountId!==account(r)))continue;
     candidates.push(p);
    }
    if(candidates.length===1){candidates[0].transfer=true;candidates[0].possibleInternal=false;candidates[0].pairedAccountId=account(r);r.pairedAccountId=account(candidates[0]);}
@@ -260,8 +280,8 @@ function detectInternal(rows){
    if(r.transfer||r.externalExact||clearPurchase(r))continue;
    const candidates=[];
    for(let delta=-3;delta<=3;delta++)for(const p of byDay.get(day(r)+delta)||[]){
-    if(p===r||p.transfer||p.externalExact||clearPurchase(p)||account(p)===account(r)||signed(p)!==-signed(r))continue;
-    if(delta===0||transferClue(r)||transferClue(p))candidates.push(p);
+    if(p===r||p.transfer||p.externalExact||clearPurchase(p)||account(p)===account(r)||signed(p)!==-signed(r)||(r.targetAccountId&&r.targetAccountId!==account(p))||(p.targetAccountId&&p.targetAccountId!==account(r)))continue;
+    if((!strict&&delta===0)||transferClue(r)||transferClue(p))candidates.push(p);
    }
    edges.set(r,candidates);
   }
@@ -328,7 +348,7 @@ function sharedScope(state,archive,ledger){
  const boundary=new Set();
  const scopedRows=all.filter(r=>!excluded.has(r.accountId)).map(r=>{
   if(r.externalExact||clearPurchase(r))return r;
-  let privateTarget=excluded.has(r.targetAccountId)?r.targetAccountId:excluded.has(r.pairedAccountId)?r.pairedAccountId:null;
+  let privateTarget=excluded.has(r.targetAccountId)&&r.internalExact?r.targetAccountId:!r.targetAccountId&&r.transfer&&excluded.has(r.pairedAccountId)?r.pairedAccountId:null;
   if(!privateTarget&&!r.targetAccountId&&(r.transfer||r.possibleInternal||r.internalExact)){
    const candidates=pairCandidates(r);
    if(candidates.length===1&&excluded.has(candidates[0].accountId)){const p=candidates[0],back=pairCandidates(p);privateTarget=back.length===1&&back[0].id===r.id?p.accountId:null;}
@@ -346,9 +366,9 @@ function sharedScope(state,archive,ledger){
   if(isPrivateSample(r)||financing.has(r.key))return false;
   const row=byKey.get(r.key);
   if(row?.sharedBoundary)return a.method==="net"&&a.netGroups?.includes(netGroupKey(row));
-  if(r.sourceKey?.startsWith("private:"))return a.method==="net"&&a.netGroups?.includes(r.sourceKey);
+  if(r.sourceKey?.startsWith("private:"))return !row&&a.method==="net"&&a.netGroups?.includes(r.sourceKey);
   return true;
- })})).filter(a=>a.samples.length>0||a.method==="net"&&a.netGroups?.some(k=>k.startsWith("private:")&&excluded.has(k.slice(8))));
+ }).map(r=>{const row=byKey.get(r.key);return a.method==="net"&&row?.sharedBoundary&&netMatches(a,row)?netSample(row):r;})})).filter(a=>a.samples.length>0||a.method==="net"&&a.netGroups?.some(k=>k.startsWith("private:")&&excluded.has(k.slice(8))));
  const claimed=new Set(agreements.filter(a=>a.method==="net").flatMap(a=>a.samples.map(r=>r.key)));
  // A private-account source is independent of merchant aliases, including the receiving account.
  // Rebuild its net receipts from the scoped archive so raw sync never merges it into another source.
@@ -646,12 +666,7 @@ async function collectBudget(u:string,months:number,state:any={}){
     const raw=Array.isArray(t.remittance_information)?t.remittance_information.filter((v:any)=>typeof v==="string").join("\n"):"";
     const party=t.credit_debit_indicator==="DBIT"?t.creditor?.name:t.debtor?.name;
     const bankText=raw|| (typeof party==="string"?party:"");
-    const cp=t.credit_debit_indicator==="DBIT"?t.creditor_account:t.debtor_account;
-    const tokens=internalAccountTokens(cp),matched=tokens.map(k=>accountTokens.get(k)).filter(Boolean);
-    const targetUid=matched.find(uid=>uid!==a.uid),internalExact=!!targetUid,targetAccountId=targetUid?accountIds.get(targetUid)||null:null;
-    // Only a full counterparty account identifier outside a fully identified linked set can establish external status.
-    const allIdentified=accounts.every(z=>tokens.some(k=>typesByUid.get(z.uid)?.has(k.split(":")[0])));
-    const externalExact=!!tokens.length&&allIdentified&&!tokens.some(k=>accountTokens.has(k));
+    const {internalExact,externalExact,targetAccountId}=counterpartEvidence(t,a,accounts,accountTokens,typesByUid,accountIds,internalAccountTokens);
     const x={...r,ident,internalExact,externalExact,targetAccountId,transferCode:budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" ")),accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
     if(old&&(old.date!==r.date||old.amount!==r.amount||old.name!==r.name))ambiguous.add(r.key);
     else if(!old){records.set(r.key,x);if(!excludedAccountIds(state).has(x.accountId)){const p=cardProbeEntry(t);if(p)cardProbe.set(r.key,p);}}
@@ -671,6 +686,33 @@ async function collectBudget(u:string,months:number,state:any={}){
  return {all,from:dates[0]||null,to:today,requestedFrom:from,skipped:skipped+ambiguous.size,unidentified,balanceData,cardCapability};
 }
 function budgetSample(r:any){return {key:r.key,date:r.date,accountId:r.accountId,amount:Math.abs(r.amount),bankText:r.bankText??null,textTruncated:!!r.textTruncated,textSource:r.textSource??null};}
+function refreshAgreementSamples(a,rows,fetched,result,monthIndex,monthAt,budgetSample){
+ const samples=new Map();
+ for(const x of a.samples||[]){
+  const fresh=fetched.get(x.key);
+  const compatible=fresh&&(a.kind==="income"?fresh.amount>0:fresh.amount<0)&&(!fresh.transfer||a.kind==="savings");
+  samples.set(x.key,compatible?budgetSample(fresh):x);
+ }
+ const uncertain=new Set((a.uncertain||[]).filter(m=>!a.active||result.skipped||result.unidentified||m<result.requestedFrom));
+ const group=new Map();
+ for(const x of samples.values()){
+  const m=monthIndex(x.date),g=group.get(m)||[];g.push(x);group.set(m,g);
+ }
+ if(a.active){
+  const candidates=new Map();
+  for(const r of rows){
+   const m=monthIndex(r.date);
+   if(samples.has(r.key)||((m-a.anchor)%a.cadence+a.cadence)%a.cadence!==0||(r.transfer&&a.kind!=="savings")||(a.kind==="income"?r.amount<=0:r.amount>=0))continue;
+   const g=candidates.get(m)||[];g.push(r);candidates.set(m,g);
+  }
+  for(const [m,rs] of candidates){
+   if(rs.length!==1||group.has(m)){uncertain.add(monthAt(m));continue;}
+   const x=budgetSample(rs[0]);samples.set(x.key,x);group.set(m,[x]);
+  }
+ }
+ for(const [m,rs] of group)if(rs.length>1)uncertain.add(monthAt(m));
+ return {samples:[...samples.values()].sort((x,y)=>x.date.localeCompare(y.date)),uncertain:[...uncertain].sort()};
+}
 function mergeBudget(state:any,result:any){
  const by=new Map<string,any[]>();
  // Preserve previously approved/ignored identities; never silently create a second
@@ -693,24 +735,15 @@ function mergeBudget(state:any,result:any){
   const id=set?.size===1?[...set][0]:set&&set.size>1?r.ident.legacyId:r.ident.id;
   const a=by.get(id)||[];a.push(r);by.set(id,a);
  }
+ const agreementReceipts=new Map(result.all.map(r=>[r.key,r]));
  for(const a of state.agreements){
   if(a.method==="net")continue;
-  if(!a.active){const fresh=new Map(result.all.map((r:any)=>[r.key,r]));a.samples=a.samples.map((r:any)=>{const x:any=fresh.get(r.key);return x?budgetSample(x):r;});continue;}
-  const rows=by.get(a.id)||[],byMonth=new Map<number,any[]>();
-  for(const r of rows){const m=monthIndex(r.date);if(((m-a.anchor)%a.cadence+a.cadence)%a.cadence!==0||r.transfer&&a.kind!=="savings")continue;const arr=byMonth.get(m)||[];arr.push(r);byMonth.set(m,arr);}
-  const samples=new Map(a.samples.map((r:any)=>[monthIndex(r.date),r]));
-  a.uncertain=(a.uncertain||[]).filter((m:string)=>m<result.requestedFrom);
-  for(const [m,rs] of byMonth){if(rs.length!==1){a.uncertain.push(monthAt(m));continue;}const r=rs[0],old:any=samples.get(m);
-   if(old&&old.key!==r.key){a.uncertain.push(monthAt(m));continue;}
-   samples.set(m,budgetSample(r));
-  }
-  a.samples=[...samples.values()].sort((x:any,y:any)=>x.date.localeCompare(y.date));
+  Object.assign(a,refreshAgreementSamples(a,by.get(a.id)||[],agreementReceipts,result,monthIndex,monthAt,budgetSample));
  }
  const already=new Set([...state.agreements.map((x:any)=>x.id),...state.ignored]);
  const suggestions=[];
  for(const [id,rs] of by){
   if(already.has(id)||rs.some(r=>r.transfer)&&rs.some(r=>r.amount>0))continue;
-  if(rs.some(r=>r.transfer)&&rs.some(r=>r.amount>0))continue;
   const cadence=cadenceFor(rs,rs.some(r=>r.ident.direct),rs.some(r=>r.ident.card),rs.some(r=>r.ident.knownMonthly));
   if(!cadence)continue;
   const sorted=rs.sort((a,b)=>a.date.localeCompare(b.date)),last=sorted[sorted.length-1];
@@ -765,7 +798,7 @@ function cycleSelect(info,m,today){
  return valid?m:monthAt(monthIndex(today));
 }
 function cycleProject(state,ledger,info,receiptDates=new Map()){
- if(!info.ready)return {state,ledger};
+ if(!info.ready)return {state,ledger:{...ledger,rows:(ledger.rows||[]).map(r=>{const date=r.fromSpending&&r.fingerprint?receiptDates.get(r.fingerprint):null;return date?{...r,month:monthAt(monthIndex(date)),bookingDate:date}:r;})}};
  const keyMonths=new Map();
  for(const a of state.agreements||[])if(a.method==="net")for(const r of a.samples||[]){const p=cyclePeriod(info,r.date);if(p)keyMonths.set(r.key,p.month);}
  const agreements=(state.agreements||[]).map(a=>{
@@ -784,7 +817,7 @@ function cycleProject(state,ledger,info,receiptDates=new Map()){
   return {...a,anchor,samples:projected,uncertain};
  });
  const rows=(ledger.rows||[]).map(r=>{
-  const date=r.bookingDate||(r.fingerprint?receiptDates.get(r.fingerprint):null);
+  const date=(r.fingerprint?receiptDates.get(r.fingerprint):null)||r.bookingDate;
   const m=r.fingerprint&&(r.fromSpending?(date?cyclePeriod(info,date)?.month:null):keyMonths.get(r.fingerprint)||(date?cyclePeriod(info,date)?.month:null));
   return {...r,month:m||r.month};
  }).filter(r=>info.periods.some(p=>p.month===r.month));
@@ -792,10 +825,9 @@ function cycleProject(state,ledger,info,receiptDates=new Map()){
 }
 async function cycleReceipts(u,ledger,info){
  const dates=new Map();
- if(!info.ready)return dates;
- const wanted=new Set((ledger.rows||[]).filter(r=>r.fingerprint).map(r=>r.fingerprint));
+ const wanted=new Set((ledger.rows||[]).filter(r=>r.fingerprint&&(info.ready||r.fromSpending)).map(r=>r.fingerprint));
  if(!wanted.size)return dates;
- const start=monthIndex(info.periods[0].from),end=monthIndex(info.periods.at(-1).to);
+ const end=info.ready?monthIndex(info.periods.at(-1).to):monthIndex(budgetToday()),start=info.ready?monthIndex(info.periods[0].from):end-23;
  for(let m=start;m<=end;m+=12){
   const blocks=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(m),p_to:monthAt(Math.min(end,m+11))});
   for(const b of blocks||[])for(const r of unseal(b.state).rows||[])if(wanted.has(r.id))dates.set(r.id,r.date);
@@ -1194,8 +1226,9 @@ function refundMatches(state,rows,ledger){
  const internal=internalKeySet(state),financing=financingKeys(state),fixed=new Set((state.agreements||[]).flatMap(a=>(a.samples||[]).map(x=>x.key)));
  const imported=new Map((ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>[r.fingerprint,r]));
  const rule=r=>(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
- const eligible=r=>!r.transfer&&!r.possibleInternal&&!internal.has(r.id)&&!financing.has(r.id)&&!fixed.has(r.id)&&(rule(r)!=="Ikke forbrug"||imported.get(r.id)?.fromSpending)&&r.merchantId&&r.accountId;
+ const eligible=r=>!r.sharedBoundary&&!r.transfer&&!r.possibleInternal&&!internal.has(r.id)&&!financing.has(r.id)&&!fixed.has(r.id)&&(rule(r)!=="Ikke forbrug"||imported.get(r.id)?.fromSpending)&&r.merchantId&&r.accountId;
  const buys=new Map(),remaining=new Map(),links=new Map(),uncertain=[];
+ rows=[...new Map(rows.map(r=>[r.id,r])).values()];
  for(const r of rows)if(r.amount>0&&eligible(r)&&(!imported.has(r.id)||imported.get(r.id).fromSpending)){
   const k=r.accountId+":"+r.merchantId,g=buys.get(k)||[];g.push(r);buys.set(k,g);remaining.set(r.id,minor(r.amount));
  }
@@ -1227,7 +1260,7 @@ function periodSpendingHistory(state,archive,ledger,info,today,analysis){
  return periods.slice(-24).map(p=>{
   const used=Array.from({length:monthIndex(p.to)-monthIndex(p.from)+1},(_,i)=>coverage.get(monthAt(monthIndex(p.from)+i)));
   if(!used.some(Boolean))return null;
-  const complete=used.every((b,i)=>b&&b.checkedThrough>=((i===used.length-1)?p.to:cycleDay(monthAt(monthIndex(p.from)+i+1),-1))&&!b.skipped&&!b.unidentified&&b.requestedFrom&&b.requestedFrom<=p.from);
+  const complete=coversSpendingRange(blocks,p.from,p.to,monthAt,monthIndex,cycleDay);
   const view=spendView(state,archive.rows,ledger,p,analysis);
   return {month:p.month,from:p.from,to:p.to,open:!!p.open,complete,total:view.rows.filter(r=>!r.excluded&&!r.alreadyBudgeted).reduce((n,r)=>n+minor(r.amount),0)/100};
  }).filter(Boolean);
@@ -1325,7 +1358,7 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
  const usable=bank?.enabled&&bank.bookedTotal!==null&&Number.isFinite(bank.bookedTotal)&&snapshot&&bank.accounts?.length===bank.expectedCount&&bank.accounts.every(a=>a.booked?.date===snapshot);
  // Only a contiguous observed span ending at the same snapshot can support a derived opening.
  const ordered=cashRows.slice().sort((a,b)=>a.from.localeCompare(b.from)),last=ordered.at(-1),first=ordered[0];
- const contiguous=!!first&&last?.to===snapshot&&ordered.every((p,i)=>!i||cycleDay(ordered[i-1].to,1)===p.from)&&archive.rows.filter(r=>r.date>=first.from&&r.date<=snapshot).every(r=>currentIds.has(r.accountId));
+ const contiguous=!!first&&last?.to===snapshot&&ordered.every((p,i)=>p.complete&&(!i||cycleDay(ordered[i-1].to,1)===p.from))&&archive.rows.filter(r=>r.date>=first.from&&r.date<=snapshot).every(r=>currentIds.has(r.accountId));
  const movement=ordered.reduce((n,p)=>n+minor(p.rawMovement),0);
  const current=usable?historicalBalanceAt(state,archive,bank,snapshot):null;
  const withBalances=cashRows.map(p=>({...p,openingBalance:historicalBalanceAt(state,archive,bank,cycleDay(p.from,-1)),closingBalance:historicalClosing(state,archive,bank,p,today)}));
@@ -1432,18 +1465,20 @@ function cashBudget(state,rows,range,bank,coverage,combined,b,view){
  for(const a of combined.rows||[])if(a.actual===null&&a.method!=="net"&&["income","expense","savings"].includes(a.kind))pending[a.kind]+=Math.round(a.expected*100);
  for(const r of combined.manual||[])if(!r.matched&&!r.confirmed&&["income","expense","savings"].includes(r.kind))pending[r.kind]+=Math.round(r.amount*100);
  const forecast=actual+pending.income-pending.expense-pending.savings;
- return {ready:complete,actual:actual/100,booked:booked/100,opening:opening/100,movement:movement/100,difference:difference/100,independent,reason,pending:{income:pending.income/100,expense:pending.expense/100,savings:pending.savings/100},forecast:forecast/100,from:range.from,to:range.to};
+ return {ready:complete,actual:actual/100,booked:booked/100,opening:opening/100,movement:movement/100,difference:independent?difference/100:null,independent,reason,pending:{income:pending.income/100,expense:pending.expense/100,savings:pending.savings/100},forecast:forecast/100,from:range.from,to:range.to};
 }
 async function seedCashBaseline(u,state){
  if(!state.spendingEnabled||!state.bankBalances?.fetchedAt||!state.lastFetch?.to)return;
  const date=state.lastFetch.to,info=cycleInfo(internalClean(state,{rows:[]}).state,date);
  const range={from:info.ready?info.periods.at(-1).from:monthAt(monthIndex(date)),to:date};
  const snap=state.bankBalances,bank=balanceSummary(state,{allowed:true,tag:snap.sessionTag},true);
- if(state.cashBaseline?.from===range.from&&state.cashBaseline?.sessionTag===snap.sessionTag&&state.cashBaseline?.complete&&state.cashBaseline?.accounts===bank.accounts.map(a=>a.id).sort().join("|"))return;
+ const base=state.cashBaseline;
  const blocks=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(range.from)),p_to:monthAt(monthIndex(range.to))});
  const decoded=(blocks||[]).map(p=>({...unseal(p.state),month:p.month}));
  const data=cashInputs(state,decoded.flatMap(p=>p.rows||[]),range,bank,decoded);
  if(!data?.complete||data.tx.length>5000)return;
+ const tx=new Map(data.tx.map(r=>[r.id,r]));
+ if(base?.complete&&base.from===range.from&&base.sessionTag===snap.sessionTag&&base.accounts===data.accounts&&Array.isArray(base.entries)&&base.entries.every(r=>{const x=tx.get(r.id);return x&&x.date===r.date&&minor(x.amount)===r.amount;}))return;
  state.cashBaseline={from:range.from,through:range.to,sessionTag:snap.sessionTag,accounts:data.accounts,complete:true,fetchedAt:snap.fetchedAt,opening:Math.round(bank.bookedTotal*100)-data.movement,entries:data.tx.map(r=>({id:r.id,date:r.date,amount:Math.round(r.amount*100)}))};
 }
 
@@ -1619,8 +1654,8 @@ async function budgetAction(u:string,input:any){
   const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
   const r=ledger.rows.find(x=>x.id===input.id&&x.fromSpending);
   if(!r||!r.bookingDate)throw new SafeError(404,"Udgiften findes ikke længere.");
-  const m=monthAt(monthIndex(r.bookingDate)),blocks=d.state.spendingEnabled?await rpc("l2c_spending_get",{p_owner:u,p_from:m,p_to:m}):[];
-  if(!blocks.some(p=>(unseal(p.state).rows||[]).some(x=>x.id===r.fingerprint)))throw new SafeError(409,"Den oprindelige postering findes ikke i forbrugshistorikken. Udgiften er bevaret i Budget.");
+  const original=d.state.spendingEnabled?(await netArchive(u,d.state)).find(x=>x.id===r.fingerprint):null;
+  if(!original)throw new SafeError(409,"Den oprindelige postering findes ikke i forbrugshistorikken. Udgiften er bevaret i Budget.");
   if(!await rpc("l2c_spend_unmove",{p_owner:u,p_id:input.id}))throw new SafeError(404,"Udgiften findes ikke længere.");
   return await unifiedView(u,d,input.month,!!conn.connected);
  }
