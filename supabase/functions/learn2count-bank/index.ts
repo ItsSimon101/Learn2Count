@@ -326,10 +326,12 @@ function updateBalances(state,result){
  const data=result.balanceData;
  const previous=state.bankBalances?.accounts||[];
  const accounts=data.accounts.map(b=>{
-  const prior=previous.find(x=>x.id===b.id);
+  const prior=state.bankBalances?.sessionTag===data.sessionTag?previous.find(x=>x.id===b.id):null;
   if(!b.booked&&!b.available)return {...b,anchor:null,check:null};
   const calc=compareBalance(prior,b,result.all,result.requestedFrom,!result.skipped&&!result.unidentified);
-  return {...b,...calc};
+  const info=cycleInfo(internalClean(state,{rows:[]}).state,result.to),start=info.ready?info.periods.at(-1)?.from:monthAt(monthIndex(result.to));
+  const opening=calc.anchor&&start&&start<=calc.anchor.date&&result.requestedFrom<=start?{date:start,amount:Math.round(b.booked.amount*100-result.all.filter(r=>r.accountId===b.id&&r.date>=start&&r.date<=calc.anchor.date).reduce((n,r)=>n+Math.round(r.amount*100),0))/100,estimated:true}:null;
+  return {...b,...calc,opening};
  });
  state.bankBalances={fetchedAt:data.fetchedAt,accounts,expectedCount:data.expectedCount,sessionTag:data.sessionTag};
 }
@@ -338,7 +340,7 @@ function balanceSummary(state,sessionTag,connected){
  if(!connected)return {enabled:false,needsConsent:false,accounts:[]};
  if(!sessionTag?.allowed)return {enabled:false,needsConsent:true,accounts:[]};
  if(!snap||snap.sessionTag!==sessionTag.tag)return {enabled:true,needsConsent:false,accounts:[],fetchedAt:null};
- const accounts=snap.accounts.map(a=>({id:a.id,name:a.name,booked:a.booked?{amount:a.booked.amount,type:a.booked.type,date:a.booked.date}:null,available:a.available?{amount:a.available.amount,type:a.available.type,date:a.available.date}:null,check:a.check||null}));
+ const accounts=snap.accounts.map(a=>({id:a.id,name:a.name,booked:a.booked?{amount:a.booked.amount,type:a.booked.type,date:a.booked.date}:null,available:a.available?{amount:a.available.amount,type:a.available.type,date:a.available.date}:null,check:a.check||null,opening:a.opening||null}));
  const total=k=>accounts.length===snap.expectedCount&&accounts.length>0&&accounts.every(a=>a[k])?Math.round(accounts.reduce((n,a)=>n+Math.round(a[k].amount*100),0))/100:null;
  return {enabled:true,needsConsent:false,accounts,fetchedAt:snap.fetchedAt,expectedCount:snap.expectedCount,bookedTotal:total("booked"),availableTotal:total("available")};
 }
@@ -836,7 +838,7 @@ async function budgetSync(u:string,months:number,automatic=false){
  const before=new Set(d.state.suggestions.map((a:any)=>a.id));
  const hadText=new Set([...d.state.agreements,...d.state.suggestions].flatMap((a:any)=>a.samples.filter((r:any)=>r.bankText).map((r:any)=>r.key)));
  const result=await collectBudget(u,months);
- if(!result.all.length)throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");
+ if(!result.all.length){if(result.balanceData){updateBalances(d.state,result);await budgetSave(u,d);return d;}throw new SafeError(422,"Ingen identificerbare bogførte DKK-posteringer i den valgte periode. Det eksisterende budget er bevaret.");}
  if(d.state.spendingEnabled&&d.state.internalVersion!==2){const archive=await netArchive(u,d.state);rememberInternal(d.state,detectInternal(archive));}
  const internal=rememberInternal(d.state,result.all);d.state.internalVersion=2;
  const claimed=netRefresh(d.state,result.all.map(spendRecord));
@@ -924,7 +926,7 @@ Deno.serve(async(req:Request)=>{
    const expires=String(v?.access?.valid_until||"");
    const accounts=Array.isArray(v?.accounts)?v.accounts.filter((a:any)=>uuid(a.uid)).map((a:any)=>({uid:a.uid,name:typeof a.name==="string"?a.name.slice(0,80):null})):[]; 
    if(!uuid(v?.session_id)||v?.aspsp?.country!=="DK"||!accounts.length||!Number.isFinite(Date.parse(expires))||Date.parse(expires)<=Date.now())return redirect(false);
-   const saved=await rpc("l2c_bank_finish",{p_owner:u,p_hash:hash(state),p_encrypted:seal({session_id:v.session_id,accounts,balances:v.access?.balances===true}),p_expires:expires,p_count:accounts.length});if(!saved){try{await eb("/sessions/"+v.session_id,"DELETE");}catch{}return redirect(false);}
+   const saved=await rpc("l2c_bank_finish",{p_owner:u,p_hash:hash(state),p_encrypted:seal({session_id:v.session_id,accounts,balances:v.access?.balances===true||(v.access?.balances===undefined&&state.startsWith("l2cBal1_"))}),p_expires:expires,p_count:accounts.length});if(!saved){try{await eb("/sessions/"+v.session_id,"DELETE");}catch{}return redirect(false);}
    return redirect(true);
   }catch{return redirect(false);}
  }
@@ -948,7 +950,7 @@ Deno.serve(async(req:Request)=>{
    const data=await eb("/aspsps?country=DK&psu_type=personal");
    const bank=data?.aspsps?.find((x:any)=>x.country==="DK"&&/l(?:å|aa)n\s*(?:&|og)\s*spar/i.test(x.name||""));
    if(!bank||!Number.isFinite(bank.maximum_consent_validity)||bank.maximum_consent_validity<600)throw new SafeError(502,"Lån & Spar blev ikke fundet.");
-   const state=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+   const state="l2cBal1_"+Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url").slice(0,35);
    if(!await rpc("l2c_bank_begin",{p_owner:u,p_hash:hash(state)}))throw new SafeError(409,"Forbindelsen er allerede oprettet.");
    const expires=new Date(Date.now()+1000*(Math.min(bank.maximum_consent_validity,180*86400)-60)).toISOString();
    const v=await eb("/auth","POST",{access:{valid_until:expires,balances:true,transactions:true},aspsp:{name:bank.name,country:"DK"},state,redirect_url:CALLBACK,psu_type:"personal",language:"da"});
