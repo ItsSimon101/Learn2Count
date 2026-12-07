@@ -25,7 +25,7 @@ html[data-theme=dark] body{min-height:100vh;background:radial-gradient(ellipse a
  #historyRows .historyrow button{justify-self:end;align-self:center}
 }
 </style></head><body>
-<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">1.9.1</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
+<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">1.9.2</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
 <main class="wrap"><section id="auth" class="card auth" hidden><div class="logo" aria-hidden="true">=</div><h1>Log ind</h1><form id="loginForm"><label>E-mail<input name="email" type="email" autocomplete="email" required></label><label>Adgangskode<input name="password" type="password" autocomplete="current-password" required minlength="6"></label><div class="actions"><button class="primary" type="submit">Log ind</button><button type="button" id="signup">Opret konto</button></div></form><button id="forgot" class="ghost" style="margin-top:14px">Glemt adgangskode?</button><p id="authStatus" class="status" role="status"></p></section>
 <section id="recovery" class="card auth" hidden><h1>Ny adgangskode</h1><form id="recoveryForm"><label>Ny adgangskode<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary" type="submit">Gem adgangskode</button></form><p id="recoveryStatus" class="status" role="status"></p></section><section id="loading" class="card settings"><p>Åbner Learn2Count…</p></section>
 <section id="app" hidden><nav class="nav" aria-label="Sider"><button data-page="budget" class="active">Budget</button><button data-page="spending">Forbrug</button><button data-page="history">Historik</button><button data-page="settings">Indstillinger</button></nav>
@@ -204,7 +204,7 @@ async function budgetRequest(action,extra={}){
   $("budgetStatus").textContent=budgetFeedback;
   $("historyStatus").textContent=data.possibleDuplicates?data.possibleDuplicates+" mulige overlap – kontrollér sammenknytning i Budget.":"Historik opdateret.";
   if(page==="history")renderHistory();
- }catch(e){if(user?.id===uid&&g===budgetGeneration){budgetFeedback=e.message||"Hentning mislykkedes."; $("budgetStatus").classList.add("error");$("budgetStatus").textContent=budgetFeedback;$("historyStatus").textContent="Fælles historik kunne ikke opdateres. "+budgetFeedback+(budgetData?.history?" Viser sidst hentede historik.":" Viser kun manuelt regnskab.");}}
+ }catch(e){if(user?.id===uid&&g===budgetGeneration){budgetFeedback=e.message||"Hentning mislykkedes."; $("budgetStatus").classList.add("error");$("budgetStatus").textContent=budgetFeedback+(budgetData?" Viser sidst hentede budget.":"");$("historyStatus").textContent="Fælles historik kunne ikke opdateres. "+budgetFeedback+(budgetData?.history?" Viser sidst hentede historik.":" Viser kun manuelt regnskab.");}}
  finally{clearTimeout(timer);if(g===budgetGeneration){budgetBusy=false;cycleControls();$("budgetSync").disabled=false;$("budgetMonth").disabled=false;$("budgetSync").textContent="Synkronisér";try{renderBudget();renderFinanceSettings();}catch(e){$("budgetStatus").classList.add("error");$("budgetStatus").textContent="Budgettet blev hentet, men kunne ikke vises. Genindlæs siden.";}}}
 }
 $("financeSettingsContent").onclick=async e=>{const b=e.target.closest("button");if(!b||budgetBusy||!budgetData?.connected)return;const ds=b.dataset;let payload;const status=$("financeSettingsStatus");
@@ -484,6 +484,18 @@ function cashReconciliationCard(c,r,bank,reserve){
  return h+'</details></div>';
 }
 
+function spendingCoverageStatus(d,range){
+ const blocks=new Map((d.coverage||[]).map(b=>[b.month,b]));
+ let month=range.from.slice(0,7)+"-01",last=range.to.slice(0,7)+"-01",count=0;
+ while(month<=last&&count++<24){
+  const [y,m]=month.split("-").map(Number),next=new Date(Date.UTC(y,m,1)).toISOString().slice(0,10),end=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10);
+  const b=blocks.get(month),needed=end<range.to?end:range.to;
+  if(!b||!b.checkedThrough||b.checkedThrough<needed)return "partial";
+  month=next;
+ }
+ if(d.skipped||d.unidentified||d.coverageComplete===false)return "partial";
+ return blocks.size&&month>last?"complete":"partial";
+}
 function renderSpending(){
  const d=spendData,el=$("spendContent");$("spendSync").hidden=!d?.enabled;$("spendSync").disabled=spendBusy||!d?.connected;
  if(!d){el.innerHTML='<div class="card budget-pad"><button data-spend-retry>Prøv igen</button></div>';return;}
@@ -493,8 +505,8 @@ function renderSpending(){
  const allowance=d.allowance===null||d.allowance===undefined?null:cents(d.allowance),remaining=allowance===null?null:allowance-additional;
  const cash=d.cash?.ready?d.cash:null,reserve=d.reserve,protectedReady=!!reserve?.ready,protectedAmount=protectedReady?cents(reserve.amount):0,closing=d.closing,shownRemaining=closing?(closing.free==null?null:cents(closing.free)):cash?(protectedReady?cents(cash.booked)-protectedAmount:null):remaining;
  const covered=(d.coverage||[]).length>0;const first=(d.coverage||[]).map(x=>x.from).filter(Boolean).sort()[0];
- const next=(d.coverage||[]).map(x=>x.checkedThrough).filter(Boolean).sort().at(-1);
- let h='<div class="card budget-pad"><div class="spend-period"><select id="spendPeriod" aria-label="Periode">'+spendOptions([...(d.cycle?.ready?[["budget","Lønbudget"]]:[]),["month","Kalendermåned"],["quarter","Kvartal"],["year","År"],["custom","Selvvalgt"]],spendPeriod)+'</select><input id="spendFrom" type="date" aria-label="Fra dato" value="'+safe(range.from)+'" max="'+spendToday()+'"><input id="spendTo" type="date" aria-label="Til dato" value="'+safe(range.to)+'" max="'+spendToday()+'"><button data-spend-range>Vis</button></div>'+(spendPeriod==="budget"&&d.cycle?.ready?'<div class="spend-period"><select id="spendBudgetMonth" aria-label="Lønbudget">'+spendOptions([["","Aktuelt lønbudget"],...d.cycle.periods.slice().reverse().map(p=>[p.month,titleMonth(p.month)])],spendBudgetMonth||"")+'</select></div><p class="muted">'+safe(d.period?cycleLabel(d.period):"") +'</p>':"")+'<div class="muted">Forbrug i perioden</div><div class="budget-total negative">'+(covered?money(total):"—")+'</div><div class="budget-kpis"><div><span class="muted">Køb</span><strong>'+count+'</strong></div><div><span class="muted">Rådighedsbeløb</span><strong>'+(allowance===null?"—":money(allowance))+'</strong></div><div><span class="muted">'+(closing?(closing.estimated?"Saldo efter forbrug (beregnet)":"Budget efter forbrug"):cash?"Budget efter forbrug":"Budget efter forbrug (estimat)")+'</span><strong class="'+(shownRemaining!==null&&shownRemaining>=0?"positive":"negative")+'">'+(shownRemaining===null||(!covered&&!closing)?"—":money(shownRemaining))+'</strong></div></div>';
+ const complete=covered&&spendingCoverageStatus(d,range)==="complete";
+ let h='<div class="card budget-pad"><div class="spend-period"><select id="spendPeriod" aria-label="Periode">'+spendOptions([...(d.cycle?.ready?[["budget","Lønbudget"]]:[]),["month","Kalendermåned"],["quarter","Kvartal"],["year","År"],["custom","Selvvalgt"]],spendPeriod)+'</select><input id="spendFrom" type="date" aria-label="Fra dato" value="'+safe(range.from)+'" max="'+spendToday()+'"><input id="spendTo" type="date" aria-label="Til dato" value="'+safe(range.to)+'" max="'+spendToday()+'"><button data-spend-range>Vis</button></div>'+(spendPeriod==="budget"&&d.cycle?.ready?'<div class="spend-period"><select id="spendBudgetMonth" aria-label="Lønbudget">'+spendOptions([["","Aktuelt lønbudget"],...d.cycle.periods.slice().reverse().map(p=>[p.month,titleMonth(p.month)])],spendBudgetMonth||"")+'</select></div><p class="muted">'+safe(d.period?cycleLabel(d.period):"") +'</p>':"")+'<div class="muted">'+(covered&&!complete?"Forbrug i hentet periode (foreløbigt)":"Forbrug i perioden")+'</div><div class="budget-total negative">'+(covered?money(total):"—")+'</div><div class="budget-kpis"><div><span class="muted">Køb</span><strong>'+count+'</strong></div><div><span class="muted">Rådighedsbeløb</span><strong>'+(allowance===null?"—":money(allowance))+'</strong></div><div><span class="muted">'+(closing?(closing.estimated?"Saldo efter forbrug (beregnet)":"Budget efter forbrug"):cash?"Budget efter forbrug":"Budget efter forbrug (estimat)")+'</span><strong class="'+(shownRemaining!==null&&shownRemaining>=0?"positive":"negative")+'">'+(shownRemaining===null||(!covered&&!closing)?"—":money(shownRemaining))+'</strong></div></div>';
  if(cash){
   if(protectedReady){const forecast=cents(cash.forecast)+cents(cash.booked)-cents(cash.actual)-protectedAmount;h+='<div class="evidence-row"><span>Efter resterende faste poster (estimat)</span><strong class="'+(forecast>=0?"positive":"negative")+'">'+money(forecast)+'</strong></div>';
    if(d.daily)h+='<div class="evidence-row"><div><strong>Til rådighed pr. dag</strong><span class="muted budget-small">'+d.daily.days+' dage · '+safe(d.daily.basis)+' '+safe(d.daily.date.split("-").reverse().join("."))+'</span></div><strong class="'+(d.daily.free<0?"negative":"positive")+'">'+financeMoney(d.daily.perDay)+'</strong></div>';
@@ -503,9 +515,10 @@ function renderSpending(){
  }
  if(closing&&closing.date<range.to)h+='<p class="muted">Saldo pr. '+safe(closing.date.split("-").reverse().join("."))+'. Nyere posteringer afventer synkronisering.</p>';
  if(closing&&closing.free==null&&!cash)h+='<p class="muted">Afventer identifikation af Opsparing. <button data-balance-settings>Gå til Indstillinger</button></p>';
- if(covered&&currentMonth&&total>=0&&range.from<=spendToday()&&first&&first<=range.from.slice(0,7)+"-07"){const [y,m]=range.from.split("-").map(Number),end=spendDate(y,m,0);h+='<p class="muted">Estimeret månedsforbrug: '+money(Math.round(total/spendDayCount(range.from,range.to)*spendDayCount(range.from,end)))+' (simpel dagsprognose)</p>';}
+ if(complete&&currentMonth&&total>=0&&range.from<=spendToday()&&first&&first<=range.from.slice(0,7)+"-07"){const [y,m]=range.from.split("-").map(Number),end=spendDate(y,m,0);h+='<p class="muted">Estimeret månedsforbrug: '+money(Math.round(total/spendDayCount(range.from,range.to)*spendDayCount(range.from,end)))+' (simpel dagsprognose)</p>';}
  if(allowance!==null&&additional!==total)h+='<p class="muted">Poster der allerede er medregnet i budgettet trækkes ikke fra igen.</p>';
  if(d.cash&&!d.cash.ready)h+='<p class="muted">'+(closing?"Saldoen er bogført; uafhængig afstemning afventer data. ":"Beløbet er et budgetestimat. ")+safe(d.cash.reason||"Afventer nye, sammenlignelige bankdata.")+'</p>';
+ if(covered&&!complete&&!d.unidentified&&!d.skipped)h+='<p class="muted">Ikke alle dage i den valgte periode er hentet. Forbrugstallet er foreløbigt.</p>';
  if(!covered||d.unidentified||d.skipped)h+='<p class="muted">'+[!covered?"Ingen gemt bankhistorik i den valgte periode. Synkronisér eller hent længere historik.":"",d.unidentified?"Konti uden sikker identifikation udeladt":"",d.skipped?"Nogle posteringer udeladt":""].filter(Boolean).join(" · ")+'</p>';h+='</div>';
  h+=consentWarning(d.consent);h+=spendingGoalsHtml(d);
  if(d.refunds?.unmatched)h+='<p class="muted">'+d.refunds.unmatched+' refundering(er) uden sikker match. Indgår stadig i banksaldoen.</p>';
