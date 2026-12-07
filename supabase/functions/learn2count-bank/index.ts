@@ -1752,6 +1752,26 @@ async function budgetSync(u:string,months:number,automatic=false){
  await saveSyncedBudget(u,d,result);
  return d;
 }
+function aprilEqualizationRepair(state,view,today,excludedAccountIds,minor){
+ // One-time repair of the owner-approved April 2026 shared reporting adjustment.
+ // Do not change any bank movements or repeatedly force the result to equal the balance.
+ const scope=[...excludedAccountIds(state)].sort().join("|"),entry=state.sharedLoanEqualization;
+ if(excludedAccountIds(state).size!==2||entry?.scope!==scope||entry?.id!=="loan-equalization-2026-04"||typeof entry.date!=="string"||!/^2026-04-\d{2}$/.test(entry.date)||minor(entry.amount)!==356787||entry.repair20261207)return null;
+ const bank=view.bankHistory;
+ if(!Number.isFinite(bank?.freeBalance)||bank.asOf!==today||view.sharedAccountCount!==2)return null;
+ const year="2026-",periods=(bank.periods||[]).filter(p=>p.month.startsWith(year));
+ if(!periods.length||periods.some(p=>![p.income,p.expense,p.savings,p.spending].every(Number.isFinite)))return null;
+ const last=periods.slice().sort((a,b)=>a.to.localeCompare(b.to)).at(-1);
+ if(last.to!==bank.asOf)return null;
+ // Match the exact set shown in the annual summary. Never adjust based on a subset.
+ const known=new Set(periods.map(p=>p.month));
+ if((view.history||[]).some(p=>p.month.startsWith(year)&&!known.has(p.month))||(view.spendingHistory||[]).some(p=>p.month.startsWith(year)&&!known.has(p.month)))return null;
+ if(!periods.some(p=>p.month==="2026-04-01"&&p.reportingAdjustments?.some(a=>a.id===entry.id&&minor(a.amount)===356787)))return null;
+ const actual=minor(bank.freeBalance),result=periods.reduce((n,p)=>n+minor(p.income)-minor(p.expense)-minor(p.savings)-minor(p.spending),0);
+ if(result-actual!==60000)return null;
+ return {...entry,amount:(minor(entry.amount)+actual-result)/100,repair20261207:{previousAmount:entry.amount,delta:(actual-result)/100,asOf:bank.asOf}};
+}
+
 async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(action==="budget_unmove"){
@@ -1770,7 +1790,14 @@ async function budgetAction(u:string,input:any){
   const d=await budgetSync(u,months);return await unifiedView(u,d,input.month,true);
  }
  const d=await budgetRead(u);
- if(action==="budget_status")return await unifiedView(u,d,input.month,!!conn.connected);
+ if(action==="budget_status"){
+  const view=await unifiedView(u,d,input.month,!!conn.connected);
+  const correction=conn.connected?aprilEqualizationRepair(d.state,view,budgetToday(),excludedAccountIds,minor):null;
+  if(!correction)return view;
+  d.state.sharedLoanEqualization=correction;
+  await budgetSave(u,d);
+  return await unifiedView(u,d,input.month,!!conn.connected);
+ }
  if(action==="budget_net_candidates"){const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);const ledger=await rpc("l2c_budget_ledger",{p_owner:u}),scope=sharedScope(d.state,{rows},ledger),analysis=refundMatches(scope.state,scope.archive.rows,scope.ledger);const displayRows=scope.archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)===null);return {groups:netCandidates(displayRows,scope.state,input.query),enabled:!!d.state.spendingEnabled};}
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
  if(action==="budget_net_save"){
