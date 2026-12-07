@@ -148,6 +148,7 @@ function balanceCard(b){
  h+='<p class="muted">Hentet '+safe(new Date(b.fetchedAt).toLocaleString("da-DK"))+'</p><details class="agreement-detail"><summary class="panel-summary">Konti og afstemning</summary>';
  for(const a of b.accounts||[]){
   h+='<div class="evidence-row"><div><strong>'+safe(a.name)+'</strong><span class="muted budget-small">'+(a.booked?"Bogført"+(a.booked.date?" · "+safe(a.booked.date):""):"Bogført saldo ikke tilgængelig")+'</span>'+(a.available?'<span class="muted budget-small">Disponibelt: '+val(a.available.amount)+'</span>':"")+'</div><strong>'+val(a.booked?.amount)+'</strong></div>';
+  if(a.opening)h+='<p class="muted">Beregnet startsaldo '+safe(a.opening.date)+': '+val(a.opening.amount)+'</p>';
   if(a.check)h+='<p class="muted">'+(Math.abs(a.check.difference)<0.01?"Saldoafstemning stemmer":"Mulig difference: "+val(a.check.difference))+' · '+safe(a.check.from)+' – '+safe(a.check.to)+'</p>';
  }
  h+='<p class="muted">'+(diff.length?"Mulig afstemningsdifference. Saldo og posteringer kan være hentet på forskellige tidspunkter.":checks.length?"Afstemning gennemført for "+checks.length+" af "+b.expectedCount+" konti.":"Afstemning afventer sammenlignelige saldi og posteringer.")+'</p></details></div>';
