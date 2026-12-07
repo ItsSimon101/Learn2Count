@@ -316,9 +316,66 @@ function budgetView(d:any,m:unknown,connected:boolean){
  return {month:selected,rows,suggestions,agreements,auto:d.auto,connected,lastSync:d.state.lastSync,coverage:d.state.coverage,lastFetch:d.state.lastFetch??null,skipped:d.state.skipped,unidentified:d.state.unidentified||0};
 }
 
+
+function cycleDay(date,days){return new Date(Date.parse(date+"T00:00:00Z")+days*86400000).toISOString().slice(0,10);}
+function cycleInfo(state,today){
+ const mode=state.cycle?.mode==="salary"?"salary":"calendar",salaryId=mode==="salary"?state.cycle?.salaryId:null;
+ const a=(state.agreements||[]).find(x=>x.id===salaryId&&x.kind==="income");
+ const dates=mode==="salary"&&a?[...new Set((a.samples||[]).filter(x=>x.amount>0&&x.date<=today&&!(a.uncertain||[]).includes(monthAt(monthIndex(x.date)))).map(x=>x.date))].sort():[];
+ const periods=dates.map((from,i)=>({month:monthAt(monthIndex(from)+1),from,to:dates[i+1]?cycleDay(dates[i+1],-1):today,open:i===dates.length-1,days:Math.round((Date.parse(dates[i+1]||cycleDay(today,1))-Date.parse(from))/86400000)}));
+ return {mode,salaryId,ready:mode==="salary"&&periods.length>0,periods,currentMonth:periods.at(-1)?.month||monthAt(monthIndex(today)),salaryName:a?.name||null,hasGap:periods.some(p=>p.days>45)};
+}
+function cyclePeriod(info,date){return info.periods.find(p=>date>=p.from&&date<=p.to)||null;}
+function cycleSelect(info,m,today){
+ const valid=typeof m==="string"&&/^\d{4}-(0[1-9]|1[0-2])-01$/.test(m);
+ if(info.ready)return valid&&info.periods.some(p=>p.month===m)?m:info.currentMonth;
+ return valid?m:monthAt(monthIndex(today));
+}
+function cycleProject(state,ledger,info,receiptDates=new Map()){
+ if(!info.ready)return {state,ledger};
+ const keyMonths=new Map();
+ const agreements=(state.agreements||[]).map(a=>{
+  const groups=new Map();
+  for(const x of [...(a.samples||[])].sort((x,y)=>x.date.localeCompare(y.date))){
+   const p=cyclePeriod(info,x.date);
+   if(!p||(a.uncertain||[]).includes(monthAt(monthIndex(x.date))))continue;
+   keyMonths.set(x.key,p.month);
+   let g=groups.get(p.month);
+   if(!g){g={...x,date:p.month,originalDate:x.date,keys:[],amount:0};groups.set(p.month,g);}
+   g.amount=Math.round((g.amount+x.amount)*100)/100;g.keys.push(x.key);
+  }
+  const projected=[...groups.values()],anchor=projected.length?monthIndex(projected.at(-1).date):a.anchor;
+  const uncertain=info.periods.filter(p=>(a.uncertain||[]).some(m=>m<=p.to&&monthAt(monthIndex(m)+1)>p.from)).map(p=>p.month);
+  return {...a,anchor,samples:projected,uncertain};
+ });
+ const rows=(ledger.rows||[]).map(r=>{
+  const date=r.fingerprint?receiptDates.get(r.fingerprint):null;
+  const m=r.fingerprint&&(keyMonths.get(r.fingerprint)||(date?cyclePeriod(info,date)?.month:null));
+  return {...r,month:m||r.month};
+ }).filter(r=>info.periods.some(p=>p.month===r.month));
+ return {state:{...state,agreements},ledger:{...ledger,months:info.periods.map(p=>p.month),rows}};
+}
+async function cycleReceipts(u,ledger,info){
+ const dates=new Map();
+ if(!info.ready)return dates;
+ const wanted=new Set((ledger.rows||[]).filter(r=>r.fingerprint).map(r=>r.fingerprint));
+ if(!wanted.size)return dates;
+ const start=monthIndex(info.periods[0].from),end=monthIndex(info.periods.at(-1).to);
+ for(let m=start;m<=end;m+=12){
+  const blocks=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(m),p_to:monthAt(Math.min(end,m+11))});
+  for(const b of blocks||[])for(const r of unseal(b.state).rows||[])if(wanted.has(r.id))dates.set(r.id,r.date);
+ }
+ return dates;
+}
+function cycleResult(state,ledger,m,today,receiptDates=new Map()){
+ const info=cycleInfo(state,today),selected=cycleSelect(info,m,today),p=cycleProject(state,ledger,info,receiptDates);
+ const result=unifiedLedger(p.state,p.ledger,selected,today,info.ready?info.currentMonth:undefined);
+ return {...result,month:selected,cycle:info,period:info.ready?info.periods.find(x=>x.month===selected):null,history:result.history.map(h=>({...h,period:info.ready?info.periods.find(x=>x.month===h.month)||null:null}))};
+}
+
 function unifiedName(v:unknown){return String(v??"").normalize("NFKC").trim().toLocaleLowerCase("da-DK").replace(/\s+/g," ");}
-function unifiedLedger(state:any,ledger:any,selected:string,today:string){
- const now=monthAt(monthIndex(today)),selectedIndex=monthIndex(selected);
+function unifiedLedger(state:any,ledger:any,selected:string,today:string,currentMonth?:string){
+ const now=currentMonth||monthAt(monthIndex(today)),selectedIndex=monthIndex(selected);
  const manual=Array.isArray(ledger.rows)?ledger.rows:[],all=state.agreements||[],months=new Map<string,any>(),matched=new Map<string,string>(),collisions=new Set<string>();
  const links=state.ledgerLinks||{};
  function bucket(m:string){let b=months.get(m);if(!b){b={month:m,income:0,expense:0,savings:0,pending:0};months.set(m,b);}return b;}
@@ -347,7 +404,7 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string){
  for(const m of monthKeys){
   const list=manualByMonth.get(m)||[], actual=byMonth.get(m)||[], b=bucket(m), paired=new Set<string>(), usedBank=new Set<string>();
   // Exact transaction receipts are authoritative even if the manual label was changed.
-  const possible=(r:any,a:any,x:any)=>r.fingerprint===x?.key||links[r.id]===a.id;
+  const possible=(r:any,a:any,x:any)=>!!r.fingerprint&&(r.fingerprint===x?.key||x?.keys?.includes(r.fingerprint))||links[r.id]===a.id;
   function pair(r:any,a:any){paired.add(r.id);usedBank.add(a.id);matched.set(r.id,a.id);}
   for(const {a,x} of actual){
    const candidates=list.filter(r=>!paired.has(r.id)&&possible(r,a,x));
@@ -390,9 +447,10 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string){
  return {rows:bankRows,history,manual:selectedManual,projection:{income:projections.income/100,expense:projections.expense/100,savings:projections.savings/100},matchedCount:matched.size,possibleDuplicates:collisions.size};
 }
 async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
- const view=budgetView(d,m,connected);
+ const today=budgetToday(),info=cycleInfo(d.state,today),selected=cycleSelect(info,m,today);
+ const view=budgetView(d,selected,connected);
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
- return {...view,...unifiedLedger(d.state,ledger,view.month,budgetToday())};
+ return {...view,...cycleResult(d.state,ledger,selected,today,await cycleReceipts(u,ledger,info))};
 }
 
 
@@ -463,8 +521,10 @@ async function spendingAction(u:string,input:any){
   if(!await rpc("l2c_spending_clear",{p_owner:u,p_revision:d.revision+1}))throw new SafeError(409,"Forbrug er slået fra, men sletning skal forsøges igen.");
   return {enabled:false,connected:!!conn.connected};
  }
- if(!d.state.spendingEnabled)return {enabled:false,connected:!!conn.connected};
- const range=spendRange(input);
+ if(!d.state.spendingEnabled)return {enabled:false,connected:!!conn.connected,cycle:cycleInfo(d.state,budgetToday())};
+ const today=budgetToday(),info=cycleInfo(d.state,today);
+ const activePeriod=input.budgetPeriod===true&&info.ready?info.periods.find(x=>x.month===cycleSelect(info,input.budgetMonth,today)):null;
+ const range=activePeriod?{from:activePeriod.from,to:activePeriod.to}:spendRange(input);
  const cache=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(range.from)),p_to:monthAt(monthIndex(range.to))});
  const decoded=(cache||[]).map((p:any)=>({...unseal(p.state),month:p.month,updated:p.updated}));
  const rows=decoded.flatMap((p:any)=>p.rows||[]);
@@ -477,27 +537,30 @@ async function spendingAction(u:string,input:any){
   else{d.state.spendOverrides=d.state.spendOverrides||{};d.state.spendOverrides[r.id]=input.category;}
   await budgetSave(u,d);
  }else if(action!=="spend_status")throw new SafeError(400,"Ukendt forbrugshandling.");
- const combined=unifiedLedger(d.state,ledger,monthAt(monthIndex(budgetToday())),budgetToday());
+ const dates=await cycleReceipts(u,ledger,info);
+ const selected=activePeriod?.month||monthAt(monthIndex(range.from));
+ const combined=cycleResult(d.state,ledger,selected,today,dates);
  const sameMonth=monthIndex(range.from)===monthIndex(range.to)&&range.from===monthAt(monthIndex(range.from))&&(range.to===budgetToday()||monthIndex(range.to.slice(0,7)+"-01")!==monthIndex(new Date(Date.parse(range.to)+86400000).toISOString().slice(0,10)));
- const b=monthIndex(range.from)===monthIndex(budgetToday())?combined.projection:combined.history.find((x:any)=>x.month===monthAt(monthIndex(range.from)));
+ const b=activePeriod?activePeriod.open?combined.projection:combined.history.find((x:any)=>x.month===activePeriod.month):!info.ready?(selected===info.currentMonth?combined.projection:combined.history.find((x:any)=>x.month===selected)):null;
  let comparison=null;
  if(input.compare===true){
   const first=new Date(range.from+"T00:00:00Z"),end=new Date(range.to+"T00:00:00Z"),duration=end.getTime()-first.getTime()+86400000;
   let previousFrom=new Date(first.getTime()-duration).toISOString().slice(0,10),previousTo=new Date(first.getTime()-86400000).toISOString().slice(0,10);
   // Calendar month-to-date uses equivalent days of previous calendar month.
-  if(range.from.endsWith("-01")&&monthIndex(range.from)===monthIndex(range.to)){
+  if(activePeriod){const oldPeriod=info.periods[info.periods.findIndex(x=>x.month===activePeriod.month)-1];if(oldPeriod){previousFrom=oldPeriod.from;previousTo=activePeriod.open?(cycleDay(oldPeriod.from,activePeriod.days-1)<oldPeriod.to?cycleDay(oldPeriod.from,activePeriod.days-1):oldPeriod.to):oldPeriod.to;}else previousFrom="";}
+  else if(range.from.endsWith("-01")&&monthIndex(range.from)===monthIndex(range.to)){
    previousFrom=monthAt(monthIndex(range.from)-1);
    const maxDay=Number(previousTo.slice(8,10)),day=Math.min(maxDay,Number(range.to.slice(8,10)));
    previousTo=previousFrom.slice(0,7)+"-"+String(day).padStart(2,"0");
   }
-  const old=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(previousFrom)),p_to:monthAt(monthIndex(previousTo))});
+  const old=previousFrom?await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(monthIndex(previousFrom)),p_to:monthAt(monthIndex(previousTo))}):[];
   const oldDecoded=(old||[]).map((p:any)=>({...unseal(p.state),month:p.month}));
-  if(oldDecoded.length===monthIndex(previousTo)-monthIndex(previousFrom)+1){
+  if(previousFrom&&oldDecoded.length===monthIndex(previousTo)-monthIndex(previousFrom)+1){
    const oldView=spendView(d.state,oldDecoded.flatMap((p:any)=>p.rows||[]),ledger,{from:previousFrom,to:previousTo});
    comparison={from:previousFrom,to:previousTo,total:Math.round(oldView.rows.filter((r:any)=>!r.excluded).reduce((n:number,r:any)=>n+r.amount,0)*100)/100};
   }
  }
- return {enabled:true,connected:!!conn.connected,...spendView(d.state,rows,ledger,range),comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,allowance:sameMonth&&b?b.income-b.expense-b.savings:null,allowanceProjected:monthIndex(range.from)===monthIndex(budgetToday()),skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+ return {enabled:true,connected:!!conn.connected,...spendView(d.state,rows,ledger,range),comparison,categories:spendCategories,from:range.from,to:range.to,coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
 async function budgetSync(u:string,months:number,automatic=false){
@@ -524,7 +587,15 @@ async function budgetAction(u:string,input:any){
  const d=await budgetRead(u);
  if(action==="budget_status")return await unifiedView(u,d,input.month,!!conn.connected);
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
- if(action==="budget_auto"){if(typeof input.enabled!=="boolean")throw new SafeError(400,"Ugyldigt valg.");d.auto=input.enabled;}
+ if(action==="budget_cycle"){
+  if(input.mode==="calendar")d.state.cycle={mode:"calendar",salaryId:null};
+  else if(input.mode==="salary"){
+   const a=d.state.agreements.find((a:any)=>a.id===input.salaryId&&a.kind==="income"&&a.active&&a.cadence===1&&a.samples.some((x:any)=>x.amount>0&&!(a.uncertain||[]).includes(monthAt(monthIndex(x.date)))));
+   if(!a)throw new SafeError(400,"Vælg en aktiv månedlig indtægt med mindst én genkendt lønudbetaling.");
+   d.state.cycle={mode:"salary",salaryId:a.id};
+  }else throw new SafeError(400,"Ugyldig budgetcyklus.");
+ }
+ else if(action==="budget_auto"){if(typeof input.enabled!=="boolean")throw new SafeError(400,"Ugyldigt valg.");d.auto=input.enabled;}
  else if(action==="budget_link"){
   if(!uuid(input.row))throw new SafeError(400,"Ugyldig post.");
   const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
