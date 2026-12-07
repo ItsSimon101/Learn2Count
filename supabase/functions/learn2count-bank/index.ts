@@ -611,8 +611,8 @@ async function cycleReceipts(u,ledger,info){
 // Explicit, owner-authorized one-off reporting corrections. Never add to bank transactions.
 function reportingAdjustments(state){
  const a=state.loanEqualization;
- if(!a||a.id!=="loan-equalization-2026-04"||a.date!=="2026-04-15"||a.amount!==4712.60)return [];
- return [{id:a.id,date:a.date,name:"Udligning efter lån",amount:a.amount,loanRefund:4500,reconciliation:212.60,createdAt:a.createdAt}];
+ if(!a||typeof a.id!=="string"||!/^loan-equalization-\d{4}-\d{2}$/.test(a.id)||typeof a.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(a.date)||!Number.isFinite(a.amount)||Math.abs(a.amount)>=1e9)return [];
+ return [{id:a.id,date:a.date,name:"Udligning efter lån",amount:a.amount,createdAt:a.createdAt}];
 }
 function reportingMonth(a,info){return info.ready?cyclePeriod(info,a.date)?.month:monthAt(monthIndex(a.date));}
 
@@ -1368,7 +1368,7 @@ async function budgetAction(u:string,input:any){
   changeFinancing(d.state,archive.rows,info,selected,today,input);
  }
  else if(action==="budget_remove_loan_equalization"){
-  if(input.id!=="loan-equalization-2026-04"||!reportingAdjustments(d.state).length)throw new SafeError(404,"Udligningen findes ikke.");
+  if(!reportingAdjustments(d.state).some(a=>a.id===input.id))throw new SafeError(404,"Udligningen findes ikke.");
   delete d.state.loanEqualization;
  }
  else if(action==="budget_finance_settings"){saveFinanceSettings(d.state,input);}
