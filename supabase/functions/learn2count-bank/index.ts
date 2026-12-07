@@ -607,6 +607,15 @@ async function cycleReceipts(u,ledger,info){
  }
  return dates;
 }
+
+// Explicit, owner-authorized one-off reporting corrections. Never add to bank transactions.
+function reportingAdjustments(state){
+ const a=state.loanEqualization;
+ if(!a||a.id!=="loan-equalization-2026-04"||a.date!=="2026-04-15"||a.amount!==4712.60)return [];
+ return [{id:a.id,date:a.date,name:"Udligning efter lån",amount:a.amount,loanRefund:4500,reconciliation:212.60,createdAt:a.createdAt}];
+}
+function reportingMonth(a,info){return info.ready?cyclePeriod(info,a.date)?.month:monthAt(monthIndex(a.date));}
+
 function cycleResult(state,ledger,m,today,receiptDates=new Map()){
  const filtered=internalClean(state,ledger);state=filtered.state;ledger=filtered.ledger;
  const moved=new Set((ledger.rows||[]).filter(r=>r.fromSpending&&r.confirmed&&r.fingerprint).map(r=>r.fingerprint));
@@ -615,7 +624,10 @@ function cycleResult(state,ledger,m,today,receiptDates=new Map()){
  const clean={...state,agreements:(state.agreements||[]).map(a=>a.method==="net"?a:{...a,samples:(a.samples||[]).filter(r=>!claimed.has(r.key))})};
  const p=cycleProject(clean,ledger,info,receiptDates),n=netProjection(p.state,p.ledger,info,today);
  const result=unifiedLedger(n.state,n.ledger,selected,today,info.ready?info.currentMonth:undefined);
- return {...result,month:selected,cycle:info,period:info.ready?info.periods.find(x=>x.month===selected):null,history:result.history.map(h=>{const f=financingRecords(state,info,h.month,today);return {...h,financingIn:f.filter(r=>r.amount>0).reduce((n,r)=>n+minor(r.amount),0)/100,financingOut:f.filter(r=>r.amount<0).reduce((n,r)=>n-minor(r.amount),0)/100,period:info.ready?info.periods.find(x=>x.month===h.month)||null:null};})};
+ const adjustments=reportingAdjustments(state),here=adjustments.filter(a=>reportingMonth(a,info)===selected);
+ for(const a of adjustments){const month=reportingMonth(a,info),h=result.history.find(h=>h.month===month);if(h)h.income=(minor(h.income)+minor(a.amount))/100;}
+ result.projection.income=(minor(result.projection.income)+here.reduce((n,a)=>n+minor(a.amount),0))/100;
+ return {...result,reportingAdjustments:here,month:selected,cycle:info,period:info.ready?info.periods.find(x=>x.month===selected):null,history:result.history.map(h=>{const f=financingRecords(state,info,h.month,today);return {...h,financingIn:f.filter(r=>r.amount>0).reduce((n,r)=>n+minor(r.amount),0)/100,financingOut:f.filter(r=>r.amount<0).reduce((n,r)=>n-minor(r.amount),0)/100,period:info.ready?info.periods.find(x=>x.month===h.month)||null:null};})};
 }
 
 function unifiedName(v:unknown){return String(v??"").normalize("NFKC").trim().toLocaleLowerCase("da-DK").replace(/\s+/g," ");}
@@ -706,7 +718,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const conn=await rpc("l2c_bank_status",{p_owner:u});
  const result=cycleResult(d.state,netLedger,selected,today,await cycleReceipts(u,ledger,info));
  const bankHistory=historicalCash(d.state,archive,ledger,result.cycle,today,analysis,bank);
- return {...view,...result,bankHistory,financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,archive.rows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ return {...view,...result,bankHistory,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,archive.rows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -1060,8 +1072,10 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
  }
  const currentIds=new Set((bank?.accounts||[]).map(a=>a.id));
  const cashRows=[...rowsByPeriod.values()].map(p=>{
+  const adjustments=reportingAdjustments(state).filter(a=>a.date>=p.from&&a.date<=p.to);
+  p.income+=adjustments.reduce((n,a)=>n+minor(a.amount),0);
   const result=p.income-p.expense-p.savings-p.spending;
-  return {month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,income:p.income/100,expense:p.expense/100,savings:p.savings/100,spending:p.spending/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,result:result/100,rawMovement:p.rawMovement/100,internalMovement:p.internalMovement/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,adjustment:(p.rawMovement-result)/100};
+  return {month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,income:p.income/100,expense:p.expense/100,savings:p.savings/100,spending:p.spending/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,result:result/100,rawMovement:p.rawMovement/100,internalMovement:p.internalMovement/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,adjustment:(p.rawMovement-result)/100};
  });
  const snapshot=state.lastFetch?.to||null;
  const usable=bank?.enabled&&bank.bookedTotal!==null&&Number.isFinite(bank.bookedTotal)&&snapshot&&bank.accounts?.length===bank.expectedCount&&bank.accounts.every(a=>a.booked?.date===snapshot);
@@ -1352,6 +1366,10 @@ async function budgetAction(u:string,input:any){
   const today=budgetToday(),archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today);rememberInternal(d.state,archive.rows);
   const info=cycleInfo(internalClean(d.state,{rows:[]}).state,today),selected=cycleSelect(info,input.month,today);
   changeFinancing(d.state,archive.rows,info,selected,today,input);
+ }
+ else if(action==="budget_remove_loan_equalization"){
+  if(input.id!=="loan-equalization-2026-04"||!reportingAdjustments(d.state).length)throw new SafeError(404,"Udligningen findes ikke.");
+  delete d.state.loanEqualization;
  }
  else if(action==="budget_finance_settings"){saveFinanceSettings(d.state,input);}
  else if(action==="budget_cycle"){
