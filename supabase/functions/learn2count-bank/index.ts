@@ -328,29 +328,44 @@ function sharedScope(state,archive,ledger){
  const boundary=new Set();
  const scopedRows=all.filter(r=>!excluded.has(r.accountId)).map(r=>{
   if(r.externalExact||clearPurchase(r))return r;
-  let privateTarget=excluded.has(r.targetAccountId)||excluded.has(r.pairedAccountId);
+  let privateTarget=excluded.has(r.targetAccountId)?r.targetAccountId:excluded.has(r.pairedAccountId)?r.pairedAccountId:null;
   if(!privateTarget&&!r.targetAccountId&&(r.transfer||r.possibleInternal||r.internalExact)){
    const candidates=pairCandidates(r);
-   if(candidates.length===1&&excluded.has(candidates[0].accountId)){const p=candidates[0],back=pairCandidates(p);privateTarget=back.length===1&&back[0].id===r.id;}
+   if(candidates.length===1&&excluded.has(candidates[0].accountId)){const p=candidates[0],back=pairCandidates(p);privateTarget=back.length===1&&back[0].id===r.id?p.accountId:null;}
   }
   if(!privateTarget)return r;
   boundary.add(r.id);
-  return {...r,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,sharedBoundary:true};
+  return {...r,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,sharedBoundary:true,privateSourceId:privateTarget};
  });
  const isPrivateSample=r=>privateKeys.has(r.key)||excluded.has(r.accountId);
  const source=(state.agreements||[]),scopedFinancing=Object.fromEntries(Object.entries(state.financing||{}).filter(([id])=>!privateKeys.has(id)));
  for(const a of Object.values(state.sharedFinancingTransfers||{}))if(a&&typeof a.id==="string"&&typeof a.date==="string"&&Number.isFinite(a.amount)&&!privateKeys.has(a.id)&&excluded.has(a.privateAccountId))scopedFinancing[a.id]={id:a.id,date:a.date,amount:a.amount,name:"Finansiering via privatkonto",derived:true};
  const financing=new Set(Object.keys(scopedFinancing));
- const agreements=source.map(a=>({...a,samples:(a.samples||[]).filter(r=>!isPrivateSample(r)&&(a.method==="net"||!boundary.has(r.key)))})).filter(a=>a.samples.length>0);
+ const byKey=new Map(scopedRows.map(r=>[r.id,r]));
+ const agreements=source.map(a=>({...a,samples:(a.samples||[]).filter(r=>{
+  if(isPrivateSample(r)||financing.has(r.key))return false;
+  const row=byKey.get(r.key);
+  if(row?.sharedBoundary)return a.method==="net"&&a.netGroups?.includes(netGroupKey(row));
+  if(r.sourceKey?.startsWith("private:"))return a.method==="net"&&a.netGroups?.includes(r.sourceKey);
+  return true;
+ })})).filter(a=>a.samples.length>0||a.method==="net"&&a.netGroups?.some(k=>k.startsWith("private:")&&excluded.has(k.slice(8))));
  const claimed=new Set(agreements.filter(a=>a.method==="net").flatMap(a=>a.samples.map(r=>r.key)));
- // Preserve a previously configured net contribution when its shared-side row matches the selected counterparty.
+ // A private-account source is independent of merchant aliases, including the receiving account.
+ // Rebuild its net receipts from the scoped archive so raw sync never merges it into another source.
  for(const a of agreements)if(a.method==="net"&&a.active){
   const samples=new Map(a.samples.map(r=>[r.key,r]));
   for(const r of scopedRows)if(boundary.has(r.id)&&!financing.has(r.id)&&!claimed.has(r.id)&&netMatches(a,r)){samples.set(r.id,netSample(r));claimed.add(r.id);}
   a.samples=[...samples.values()].sort((a,b)=>a.date.localeCompare(b.date));
  }
- const boundaryRows=scopedRows.filter(r=>boundary.has(r.id)&&!financing.has(r.id)&&!claimed.has(r.id));
- if(boundaryRows.length)agreements.push({id:"shared-private-net",name:"Overførsler fra/til privatkonto (netto)",kind:"income",method:"net",netGroups:[],active:true,cadence:1,anchor:monthIndex(boundaryRows.at(-1).date),samples:boundaryRows.map(netSample),uncertain:[],override:null,transfer:false,derived:true});
+ const groups=new Map();
+ for(const r of scopedRows)if(boundary.has(r.id)&&!financing.has(r.id)&&!claimed.has(r.id)){
+  const key=netGroupKey(r),g=groups.get(key)||[];g.push(r);groups.set(key,g);
+ }
+ const sourceIds=[...excluded].sort();
+ for(const [key,rs] of groups){
+  const label=sourceIds.length===1?"Privatkonto – nettoindbetalinger":"Privatkonto "+(sourceIds.indexOf(key.slice(8))+1)+" – nettoindbetalinger";
+  agreements.push({id:"shared-net-"+key.slice(8),name:label,kind:"income",method:"net",netGroups:[key],active:true,cadence:1,anchor:monthIndex(rs.at(-1).date),samples:rs.map(netSample),uncertain:[],override:null,transfer:false,derived:true});
+ }
  const excludedManualIds=(ledger.rows||[]).filter(r=>privateKeys.has(r.fingerprint)||boundary.has(r.fingerprint)).map(r=>r.id);
  const omit=new Set(excludedManualIds);
  const scoped={...state,agreements,suggestions:(state.suggestions||[]).map(a=>({...a,samples:(a.samples||[]).filter(r=>!isPrivateSample(r)&&!boundary.has(r.key))})).filter(a=>a.samples.length>0),internalTransferKeys:(state.internalTransferKeys||[]).filter(k=>!boundary.has(k)&&!privateKeys.has(k)),financing:scopedFinancing,scopeSalaryReference:salary&&!agreements.some(a=>a.id===salary.id)?{id:salary.id,kind:"income",name:"Lønningsdag (privat reference)",method:"single",samples:salary.samples.map(r=>({date:r.date,amount:r.amount>0?1:0})),uncertain:salary.uncertain||[]}:null,sharedReporting:true};
@@ -823,10 +838,10 @@ function spendRange(input:any){
  return {from,to};
 }
 
-function netGroupKey(r){return r.accountId&&r.merchantId?r.accountId+":"+r.merchantId:null;}
-function netEligible(r){return !!netGroupKey(r)&&!r.transfer&&!r.possibleInternal&&!r.refund&&Number.isFinite(r.amount)&&r.amount!==0;}
+function netGroupKey(r){return r.privateSourceId?"private:"+r.privateSourceId:r.accountId&&r.merchantId?r.accountId+":"+r.merchantId:null;}
+function netEligible(r){return !!netGroupKey(r)&&!r.transfer&&!r.possibleInternal&&(!r.refund||!!r.sharedBoundary)&&Number.isFinite(r.amount)&&r.amount!==0;}
 function netMatches(a,r){return netEligible(r)&&a.netGroups?.includes(netGroupKey(r));}
-function netSample(r){return {key:r.id,date:r.date,accountId:r.accountId,amount:Math.round(-r.amount*100)/100,bankText:r.description||r.merchant,textSource:"text",textTruncated:false};}
+function netSample(r){return {key:r.id,date:r.date,accountId:r.accountId,sourceKey:netGroupKey(r),amount:Math.round(-r.amount*100)/100,bankText:r.description||r.merchant,textSource:"text",textTruncated:false};}
 function netKeys(state){return new Set((state.agreements||[]).filter(a=>a.method==="net").flatMap(a=>(a.samples||[]).map(r=>r.key)));}
 function netRefresh(state,records){
  const claimed=new Set();
@@ -835,7 +850,7 @@ function netRefresh(state,records){
   const samples=new Map((a.samples||[]).map(r=>[r.key,r]));
   if(a.active)for(const r of records){
    if(netMatches(a,r))samples.set(r.id,netSample(r));
-   else if((r.transfer||r.possibleInternal)&&samples.has(r.id))samples.delete(r.id);
+   else if((r.transfer||r.possibleInternal)&&samples.has(r.id)&&!samples.get(r.id)?.sourceKey?.startsWith("private:"))samples.delete(r.id);
   }
   a.samples=[...samples.values()].sort((x,y)=>x.date.localeCompare(y.date));
   for(const x of a.samples)claimed.add(x.key);
@@ -850,7 +865,7 @@ async function netArchive(u,state){
  const rows=new Map();
  for(let m=first;m<=end;m+=12){
   const blocks=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(m),p_to:monthAt(Math.min(end,m+11))});
-  for(const b of blocks||[])for(const r of unseal(b.state).rows||[])if(r.id&&netGroupKey(r))rows.set(r.id,r);
+  for(const b of blocks||[])for(const r of unseal(b.state).rows||[])if(r.id&&r.accountId)rows.set(r.id,r);
  }
  return [...rows.values()];
 }
@@ -860,17 +875,18 @@ function netCandidates(rows,state,query=""){
   if(!netEligible(r)||blocked.has(r.id)||privatePurchaseMask(state,r.id)!==null)continue;
   const key=netGroupKey(r);
   let g=groups.get(key);
-  if(!g){g={key,name:r.merchant,account:r.account,income:0,outgoing:0,count:0,examples:[],matched:false};groups.set(key,g);}
+  if(!g){const index=[...excludedAccountIds(state)].sort().indexOf(r.privateSourceId);g={key,name:r.privateSourceId?"Privatkonto "+(index+1)+" – netto":r.merchant,account:r.privateSourceId?null:r.account,privateSource:!!r.privateSourceId,income:0,outgoing:0,count:0,examples:[],matched:false};groups.set(key,g); }
   if(r.amount<0)g.income+=Math.round(-r.amount*100);else g.outgoing+=Math.round(r.amount*100);
-  g.count++;if(q&&(r.merchant+" "+r.description).toLocaleLowerCase("da-DK").includes(q))g.matched=true;
+  g.count++;if(q&&(g.name+" "+r.merchant+" "+r.description).toLocaleLowerCase("da-DK").includes(q))g.matched=true;
   g.examples.push({date:r.date,amount:-r.amount,text:r.description||r.merchant});
  }
- const used=new Map();for(const a of state.agreements||[])if(a.method==="net")for(const key of a.netGroups||[])used.set(key,a.id);
- return [...groups.values()].filter(g=>q?g.matched:g.income>0).sort((a,b)=>b.income-a.income||b.outgoing-a.outgoing).slice(0,100).map(g=>({key:g.key,name:g.name,account:g.account,income:g.income/100,outgoing:g.outgoing/100,count:g.count,usedBy:used.get(g.key)||null,examples:g.examples.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5)}));
+ const used=new Map();for(const a of state.agreements||[])if(a.method==="net"&&!a.derived)for(const key of a.netGroups||[])used.set(key,a.id);
+ return [...groups.values()].filter(g=>q?g.matched:g.income>0||g.privateSource).sort((a,b)=>b.income-a.income||b.outgoing-a.outgoing).slice(0,100).map(g=>({key:g.key,name:g.name,account:g.account,privateSource:g.privateSource,income:g.income/100,outgoing:g.outgoing/100,count:g.count,usedBy:used.get(g.key)||null,examples:g.examples.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5)}));
 }
 function makeNetAgreement(state,records,input,today){
  const groups=Array.isArray(input.groups)?[...new Set(input.groups)]:[];
  if(!groups.length||groups.length>30||groups.some(k=>typeof k!=="string"))throw new SafeError(400,"Vælg mindst én genkendt modpart.");
+ if(groups.some(k=>k.startsWith("private:"))&&groups.length!==1)throw new SafeError(400,"En privatkonto skal registreres som sin egen nettoindtægt.");
  const name=typeof input.name==="string"?input.name.trim().slice(0,100):"";
  if(!name)throw new SafeError(400,"Giv indtægten et navn.");
  const existing=input.id?(state.agreements||[]).find(a=>a.id===input.id&&a.kind==="income"):null;
@@ -881,11 +897,12 @@ function makeNetAgreement(state,records,input,today){
  if((state.agreements||[]).some(a=>a.id!==existing?.id&&a.method==="net"&&a.netGroups?.some(k=>groups.includes(k))))throw new SafeError(409,"En valgt modpart tilhører allerede en anden nettoindtægt.");
  const a={id:existing?.id||"net-"+crypto.randomUUID(),name,kind:"income",method:"net",netGroups:groups,active:true,cadence:1,anchor:monthIndex(today),samples:[],uncertain:[],override:null,transfer:false};
  const blocked=internalKeySet(state),matching=records.filter(r=>netMatches(a,r)&&!blocked.has(r.id)),keys=new Set(matching.map(r=>r.id));
- if(!matching.some(r=>r.amount<0)&&!existing?.samples?.some(r=>r.amount>0))throw new SafeError(400,"Vælg mindst én modpart med en indbetaling.");
+ if(!matching.some(r=>r.amount<0||r.sharedBoundary)&&!existing?.samples?.some(r=>r.amount>0))throw new SafeError(400,"Vælg mindst én modpart med en indbetaling.");
  // Conversion must preserve old confirmed evidence. Do not silently drop it.
  if(existing&&existing.method!=="net"&&(existing.samples||[]).some(r=>!keys.has(r.key)))throw new SafeError(409,"Den valgte indtægt har betalinger uden for de valgte modparter. Vælg de relevante modparter eller opret en ny indtægt.");
  if((state.agreements||[]).some(other=>other.id!==existing?.id&&(other.samples||[]).some(r=>keys.has(r.key))))throw new SafeError(409,"En postering er allerede medregnet i en anden fast aftale. Vælg den eksisterende indtægt til konvertering.");
- const prior=(existing?.method==="net"?existing.samples:[]).filter(r=>!records.some(x=>x.id===r.key)||keys.has(r.key));
+ const recordIds=new Set(records.map(r=>r.id));
+ const prior=(existing?.method==="net"?existing.samples:[]).filter(r=>keys.has(r.key)||!recordIds.has(r.key)&&(!r.sourceKey||groups.includes(r.sourceKey)));
  a.samples=[...new Map([...prior,...matching.map(netSample)].map(r=>[r.key,r])).values()].sort((x,y)=>x.date.localeCompare(y.date));
  return a;
 }
@@ -1452,7 +1469,8 @@ async function budgetAction(u:string,input:any){
  if(!conn.connected)throw new SafeError(409,"Forbind banken igen for at ændre budgettet.");
  if(action==="budget_net_save"){
   const rows=detectInternal(await netArchive(u,d.state));rememberInternal(d.state,rows);
-  const scoped=sharedScope(d.state,{rows},{rows:[]});const a=makeNetAgreement(d.state,scoped.archive.rows.filter(r=>!financingKeys(scoped.state).has(r.id)),input,budgetToday());
+  const scoped=sharedScope(d.state,{rows},{rows:[]});const validation={...scoped.state,agreements:scoped.state.agreements.filter(a=>!a.derived)};
+ const a=makeNetAgreement(validation,scoped.archive.rows.filter(r=>!financingKeys(scoped.state).has(r.id)&&privatePurchaseMask(scoped.state,r.id)===null),input,budgetToday());
   d.state.agreements=d.state.agreements.filter(x=>x.id!==a.id);d.state.agreements.push(a);
   const keys=netKeys(d.state);d.state.suggestions=d.state.suggestions.filter(x=>!x.samples.some(r=>keys.has(r.key)));
  }
