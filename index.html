@@ -25,7 +25,7 @@ html[data-theme=dark] body{min-height:100vh;background:radial-gradient(ellipse a
  #historyRows .historyrow button{justify-self:end;align-self:center}
 }
 </style></head><body>
-<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">1.8.20</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
+<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">1.9.0</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
 <main class="wrap"><section id="auth" class="card auth" hidden><div class="logo" aria-hidden="true">=</div><h1>Log ind</h1><form id="loginForm"><label>E-mail<input name="email" type="email" autocomplete="email" required></label><label>Adgangskode<input name="password" type="password" autocomplete="current-password" required minlength="6"></label><div class="actions"><button class="primary" type="submit">Log ind</button><button type="button" id="signup">Opret konto</button></div></form><button id="forgot" class="ghost" style="margin-top:14px">Glemt adgangskode?</button><p id="authStatus" class="status" role="status"></p></section>
 <section id="recovery" class="card auth" hidden><h1>Ny adgangskode</h1><form id="recoveryForm"><label>Ny adgangskode<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary" type="submit">Gem adgangskode</button></form><p id="recoveryStatus" class="status" role="status"></p></section><section id="loading" class="card settings"><p>Åbner Learn2Count…</p></section>
 <section id="app" hidden><nav class="nav" aria-label="Sider"><button data-page="budget" class="active">Budget</button><button data-page="spending">Forbrug</button><button data-page="history">Historik</button><button data-page="settings">Indstillinger</button></nav>
@@ -185,7 +185,7 @@ function budgetAmount(r){return cents(r.actual??r.expected)*(r.kind==="income"?1
 let budgetFeedback="";
 function fetchSummary(f){if(!f)return "Synkronisering gennemført.";return f.count+" posteringer hentet"+(f.from?" fra "+f.from.split("-").reverse().join("."):"")+". "+(f.newSuggestions||0)+" nye aftaler, "+(f.newDescriptions||0)+" nye banktekster."+(f.skipped?" "+f.skipped+" posteringer udeladt.":"");}
 async function budgetRequest(action,extra={}){
- if(!user||budgetBusy)return;const uid=user.id,g=++budgetGeneration;budgetBusy=true;
+ if(!user||budgetBusy||spendBusy)return;const uid=user.id,g=++budgetGeneration;budgetBusy=true;
  const isSync=action==="budget_sync",message=isSync?"Henter og analyserer "+(extra.months||12)+" måneders bankhistorik…":action==="budget_status"?"Henter budget…":"Gemmer…";
  $("budgetSync").disabled=true;$("budgetMonth").disabled=true;
  $("budgetSync").textContent=isSync?"Henter…":"Synkronisér";
@@ -427,9 +427,9 @@ function spendRange(){if(!spendFrom||!spendTo){const p=spendingDates();spendFrom
 function spendFeedback(msg,error=false){$("spendStatus").textContent=msg;$("spendStatus").classList.toggle("error",error);}
 async function spendRequest(action="spend_status",extra={}){
  if(!user||spendBusy||budgetBusy)return;
- const uid=user.id,g=++spendGeneration;spendBusy=true;$("spendSync").disabled=true;
+ const uid=user.id,g=++spendGeneration;spendBusy=true;if(action==="spend_status"||action==="spend_sync")$("spendContent").textContent="Henter forbrug…";$("spendSync").disabled=true;
  spendFeedback(action==="spend_sync"?"Henter bankhistorik…":action==="spend_enable"?"Aktiverer forbrug og henter historik…":action==="spend_move"?"Flytter udgift…":action==="spend_category"?"Gemmer kategori…":action==="spend_privacy"?"Gemmer synlighed…":"Henter forbrug…");
- let timer;const active=()=>user?.id===uid&&g===spendGeneration;
+ let timer,cancelled=false;const currentRequest=()=>user?.id===uid&&g===spendGeneration;const active=()=>currentRequest()&&!cancelled;
  try{
   const result=await Promise.race([(async()=>{
    if(action==="spend_enable"){await bankCall("spend_enable");if(!active())return null;spendData={enabled:true,connected:true,rows:[],categories:[],coverage:[]};const b=await bankCall("budget_sync",{month:budgetMonthValue(),months:12});if(active())budgetData=b;}
@@ -443,8 +443,8 @@ async function spendRequest(action="spend_status",extra={}){
   if(action==="spend_move"||action==="spend_privacy"){budgetData=null;}
   if(action==="spend_privacy"){clearNetEditor();renderBudget();renderFinanceSettings();if(extra.hidden){spendSearch="";spendCategory="";}}
   spendFeedback(action==="spend_move"?"Udgiften er flyttet til Budget.":action==="spend_category"?"Kategori gemt.":action==="spend_privacy"?(extra.hidden?"Købet er skjult.":"Købet er synligt igen."):action==="spend_sync"||action==="spend_enable"?"Forbrug opdateret.":"");
- }catch(e){if(active())spendFeedback(e.message||"Kunne ikke hente forbrug.",true);}
- finally{clearTimeout(timer);if(active()){spendBusy=false;$("spendSync").disabled=false;renderSpending();}}
+ }catch(e){if(currentRequest()){cancelled=true;spendData=null;spendFeedback(e.message||"Kunne ikke hente forbrug.",true);}}
+ finally{clearTimeout(timer);if(currentRequest()){spendBusy=false;$("spendSync").disabled=false;renderSpending();}}
 }
 function openSpending(){if(["month","quarter","year"].includes(spendPeriod)){const p=spendingDates(spendPeriod);spendFrom=p.from;spendTo=p.to;}if(!spendData&&budgetData?.cycle?.ready){spendPeriod="budget";spendBudgetMonth=null;}spendRange();spendRequest();}
 function isPrivatePurchase(r){return r?.privateMask===1||r?.privateMask===-1;}
@@ -522,7 +522,7 @@ function renderSpendList(){const el=$("spendList");if(!el||!spendData)return;con
  el.innerHTML=h;
 }
 $("spendSync").onclick=()=>spendRequest("spend_sync",{months:3});
-$("spendContent").onclick=e=>{const b=e.target.closest("button");if(!b||spendBusy)return;const ds=b.dataset;
+$("spendContent").onclick=e=>{const b=e.target.closest("button");if(!b||spendBusy||budgetBusy)return;const ds=b.dataset;
  if(ds.balanceSettings!==undefined){setPage("settings");return;}
  if(ds.spendRetry!==undefined)return spendRequest();
  if(ds.spendEnable!==undefined)return spendRequest("spend_enable");
@@ -533,7 +533,7 @@ $("spendContent").onclick=e=>{const b=e.target.closest("button");if(!b||spendBus
  if(ds.spendMove!==undefined){const r=b.closest("[data-spend-id]");if(r)return spendRequest("spend_move",{id:r.dataset.spendId});}
  if(ds.spendSave!==undefined){const r=b.closest("[data-spend-id]");if(r)return spendRequest("spend_category",{id:r.dataset.spendId,category:r.querySelector("[data-spend-cat]").value,scope:r.querySelector("[data-spend-scope]").value});}
 };
-$("spendContent").onchange=e=>{if(spendBusy)return;const id=e.target.id,v=e.target.value;if(id==="spendBudgetMonth"){spendBudgetMonth=v||null;return spendRequest();}if(id==="spendPeriod"){spendPeriod=v;if(v==="budget"){spendBudgetMonth=null;return spendRequest();}if(v!=="custom"){const p=spendingDates(v);spendFrom=p.from;spendTo=p.to;spendRequest();}return;}if(id==="spendGroup")spendGroup=v;else if(id==="spendSort")spendSort=v;else if(id==="spendAccount")spendAccount=v;else if(id==="spendCategory")spendCategory=v;else if(id==="spendExcluded")spendExcluded=e.target.checked;else return;renderSpendList();};
+$("spendContent").onchange=e=>{if(spendBusy||budgetBusy){if(!spendBusy)renderSpending();return;}const id=e.target.id,v=e.target.value;if(id==="spendBudgetMonth"){spendBudgetMonth=v||null;return spendRequest();}if(id==="spendPeriod"){spendPeriod=v;if(v==="budget"){spendBudgetMonth=null;return spendRequest();}if(v!=="custom"){const p=spendingDates(v);spendFrom=p.from;spendTo=p.to;spendRequest();}return;}if(id==="spendGroup")spendGroup=v;else if(id==="spendSort")spendSort=v;else if(id==="spendAccount")spendAccount=v;else if(id==="spendCategory")spendCategory=v;else if(id==="spendExcluded")spendExcluded=e.target.checked;else return;renderSpendList();};
 $("spendContent").oninput=e=>{if(e.target.id==="spendSearch"){spendSearch=e.target.value;renderSpendList();}};
 
 async function signOut(){if(!db||busy||importBusy||budgetBusy||spendBusy)return;if(user&&pendingOps(user.id).length&&!window.confirm("Ændringer er gemt lokalt, men endnu ikke synkroniseret. Log ud alligevel?"))return;try{checked(await db.auth.signOut());await setSession(null);}catch(e){status("Kunne ikke logge ud: "+e.message,true);}}
