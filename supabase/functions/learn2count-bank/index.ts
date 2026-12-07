@@ -279,13 +279,41 @@ function rememberInternal(state,rows){
  state.internalTransferKeys=[...keys];
  return keys;
 }
+function financingKeys(state){return new Set(Object.keys(state.financing||{}));}
+function financingRecords(state,info,month,today){
+ const period=info.ready?info.periods.find(p=>p.month===month):{from:month,to:month===monthAt(monthIndex(today))?today:cycleDay(monthAt(monthIndex(month)+1),-1)};
+ if(!period)return [];
+ return Object.values(state.financing||{}).filter(r=>r.date>=period.from&&r.date<=period.to).sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+}
+function financingCandidates(state,rows,info,month,today){
+ const period=info.ready?info.periods.find(p=>p.month===month):{from:month,to:month===monthAt(monthIndex(today))?today:cycleDay(monthAt(monthIndex(month)+1),-1)};
+ if(!period)return [];
+ const keys=financingKeys(state),internal=internalKeySet(state);
+ return rows.filter(r=>r.date>=period.from&&r.date<=period.to&&!keys.has(r.id)&&!internal.has(r.id)&&!r.transfer&&!r.possibleInternal&&Number.isFinite(r.amount)&&r.amount!==0).sort((a,b)=>Math.abs(b.amount)-Math.abs(a.amount)).map(r=>({id:r.id,date:r.date,amount:-r.amount,name:r.merchant||"Bankpostering",description:(r.description||"").slice(0,300)}));
+}
+function changeFinancing(state,rows,info,month,today,input){
+ if(typeof input.id!=="string"||!(/^[0-9a-f]{64}$/.test(input.id)))throw new SafeError(400,"Ugyldig postering.");
+ const records={...(state.financing||{})};
+ if(input.remove===true){
+  if(!Object.prototype.hasOwnProperty.call(records,input.id))throw new SafeError(404,"Posteringen er ikke registreret som finansiering.");
+  delete records[input.id];
+ }else{
+  if(Object.prototype.hasOwnProperty.call(records,input.id))return;
+  const r=financingCandidates(state,rows,info,month,today).find(x=>x.id===input.id);
+  if(!r)throw new SafeError(409,"Posteringen kan ikke identificeres i den valgte periode.");
+  if(Object.keys(records).length>=500)throw new SafeError(400,"Maks. 500 finansieringsposteringer.");
+  records[r.id]={id:r.id,date:r.date,amount:r.amount,name:r.name};
+ }
+ state.financing=records;
+}
+
 function internalClean(state,ledger){
- const keys=internalKeySet(state);
- if(!keys.size)return {state,ledger};
- const agreements=(state.agreements||[]).map(a=>a.kind==="savings"?a:{...a,samples:(a.samples||[]).filter(r=>!keys.has(r.key))});
- const suggestions=(state.suggestions||[]).filter(a=>a.kind==="savings"||!(a.samples||[]).some(r=>keys.has(r.key)));
- // Keep explicitly entered manual items; imported internal transfers are not fresh income or expenses.
- const rows=(ledger.rows||[]).filter(r=>r.fromSpending||r.kind==="savings"||!r.fingerprint||!keys.has(r.fingerprint));
+ const keys=internalKeySet(state),financing=financingKeys(state);
+ if(!keys.size&&!financing.size)return {state,ledger};
+ const agreements=(state.agreements||[]).map(a=>({...a,samples:(a.samples||[]).filter(r=>!financing.has(r.key)&&(a.kind==="savings"||!keys.has(r.key)))}));
+ const suggestions=(state.suggestions||[]).filter(a=>a.kind==="savings"||!(a.samples||[]).some(r=>keys.has(r.key))).map(a=>({...a,samples:(a.samples||[]).filter(r=>!financing.has(r.key))})).filter(a=>a.samples.length);
+ // Preserve explicit manual entries without an exact bank receipt; never guess which one matches a loan.
+ const rows=(ledger.rows||[]).filter(r=>!financing.has(r.fingerprint)&&(r.fromSpending||r.kind==="savings"||!r.fingerprint||!keys.has(r.fingerprint)));
  return {state:{...state,agreements,suggestions},ledger:{...ledger,rows}};
 }
 async function refreshStoredInternal(u,state){
@@ -587,7 +615,7 @@ function cycleResult(state,ledger,m,today,receiptDates=new Map()){
  const clean={...state,agreements:(state.agreements||[]).map(a=>a.method==="net"?a:{...a,samples:(a.samples||[]).filter(r=>!claimed.has(r.key))})};
  const p=cycleProject(clean,ledger,info,receiptDates),n=netProjection(p.state,p.ledger,info,today);
  const result=unifiedLedger(n.state,n.ledger,selected,today,info.ready?info.currentMonth:undefined);
- return {...result,month:selected,cycle:info,period:info.ready?info.periods.find(x=>x.month===selected):null,history:result.history.map(h=>({...h,period:info.ready?info.periods.find(x=>x.month===h.month)||null:null}))};
+ return {...result,month:selected,cycle:info,period:info.ready?info.periods.find(x=>x.month===selected):null,history:result.history.map(h=>{const f=financingRecords(state,info,h.month,today);return {...h,financingIn:f.filter(r=>r.amount>0).reduce((n,r)=>n+minor(r.amount),0)/100,financingOut:f.filter(r=>r.amount<0).reduce((n,r)=>n-minor(r.amount),0)/100,period:info.ready?info.periods.find(x=>x.month===h.month)||null:null};})};
 }
 
 function unifiedName(v:unknown){return String(v??"").normalize("NFKC").trim().toLocaleLowerCase("da-DK").replace(/\s+/g," ");}
@@ -676,7 +704,8 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const analysis=refundMatches(d.state,archive.rows,ledger);
  const netLedger=ledgerRefunds(ledger,analysis),bank=balanceSummary(d.state,await balanceSessionTag(u,connected),connected);
  const conn=await rpc("l2c_bank_status",{p_owner:u});
- return {...view,...cycleResult(d.state,netLedger,selected,today,await cycleReceipts(u,ledger,info)),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ const result=cycleResult(d.state,netLedger,selected,today,await cycleReceipts(u,ledger,info));
+ return {...view,...result,financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,archive.rows,result.cycle,result.month,today),bankBalances:bank,financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -752,7 +781,7 @@ async function netArchive(u,state){
  return [...rows.values()];
 }
 function netCandidates(rows,state,query=""){
- const groups=new Map(),blocked=internalKeySet(state),q=String(query||"").trim().toLocaleLowerCase("da-DK").slice(0,100);
+ const groups=new Map(),blocked=new Set([...internalKeySet(state),...financingKeys(state)]),q=String(query||"").trim().toLocaleLowerCase("da-DK").slice(0,100);
  for(const r of rows){
   if(!netEligible(r)||blocked.has(r.id))continue;
   const key=netGroupKey(r);
@@ -906,10 +935,10 @@ async function archiveAnalysis(u,state,from,to){
  return {rows,blocks};
 }
 function refundMatches(state,rows,ledger){
- const internal=internalKeySet(state),fixed=new Set((state.agreements||[]).flatMap(a=>(a.samples||[]).map(x=>x.key)));
+ const internal=internalKeySet(state),financing=financingKeys(state),fixed=new Set((state.agreements||[]).flatMap(a=>(a.samples||[]).map(x=>x.key)));
  const imported=new Map((ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>[r.fingerprint,r]));
  const rule=r=>(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
- const eligible=r=>!r.transfer&&!r.possibleInternal&&!internal.has(r.id)&&!fixed.has(r.id)&&(rule(r)!=="Ikke forbrug"||imported.get(r.id)?.fromSpending)&&r.merchantId&&r.accountId;
+ const eligible=r=>!r.transfer&&!r.possibleInternal&&!internal.has(r.id)&&!financing.has(r.id)&&!fixed.has(r.id)&&(rule(r)!=="Ikke forbrug"||imported.get(r.id)?.fromSpending)&&r.merchantId&&r.accountId;
  const buys=new Map(),remaining=new Map(),links=new Map(),uncertain=[];
  for(const r of rows)if(r.amount>0&&eligible(r)&&(!imported.has(r.id)||imported.get(r.id).fromSpending)){
   const k=r.accountId+":"+r.merchantId,g=buys.get(k)||[];g.push(r);buys.set(k,g);remaining.set(r.id,minor(r.amount));
@@ -971,7 +1000,7 @@ function priceChanges(state,info,today){
 }
 
 function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
- const internal=internalKeySet(state);
+ const internal=internalKeySet(state),financing=financingKeys(state);
  const fixed=new Set((state.agreements||[]).flatMap((a:any)=>(a.samples||[]).map((r:any)=>r.key)));
  const receipts=new Set((ledger.rows||[]).filter((r:any)=>r.confirmed&&r.fingerprint).map((r:any)=>r.fingerprint));
  const moved=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fromSpending&&r.fingerprint).map(r=>r.fingerprint));
@@ -983,7 +1012,7 @@ function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
  for(const r of source){
   if(r.amount<0&&!r.attributedRefund)continue;
   if(seen.has(r.id)||r.date<range.from||r.date>range.to)continue;seen.add(r.id);accounts.set(r.accountId,r.account);
-  if(fixed.has(r.id)||moved.has(r.id))continue;
+  if(fixed.has(r.id)||moved.has(r.id)||financing.has(r.id))continue;
   const cat=r.attributedRefund?r.category:overrides[r.id]||rules[r.merchantId]||r.category;
   const excluded=cat==="Ikke forbrug"||r.transfer||r.possibleInternal||internal.has(r.id);
   
@@ -1048,10 +1077,11 @@ function budgetBalanceBridge(state,ledger,rows,view,b,range,bank,coverage){
  for(const a of state.agreements||[])for(const x of a.samples||[])if(!internal.has(x.key)||a.kind==="savings")fixed.set(x.key,a.kind);
  for(const r of ledger.rows||[])if(r.confirmed&&r.fingerprint)manual.set(r.fingerprint,r.kind);
  const consumed=new Map(view.rows.filter(r=>!r.excluded).map(r=>[r.id,r]));
- const cash={income:0,expense:0,savings:0,spending:0,other:0,internal:0};
+ const financing=financingKeys(state),cash={income:0,expense:0,savings:0,spending:0,other:0,internal:0,financing:0};
  for(const r of unique.values()){
   const n=-cents(r.amount),kind=fixed.get(r.id)||manual.get(r.id);
-  if(internal.has(r.id)||r.transfer||r.possibleInternal)cash.internal+=n;
+  if(financing.has(r.id))cash.financing+=n;
+  else if(internal.has(r.id)||r.transfer||r.possibleInternal)cash.internal+=n;
   else if(kind&&["income","expense","savings"].includes(kind))cash[kind]+=n;
   else if(consumed.has(r.id))cash.spending+=n;
   else cash.other+=n;
@@ -1065,6 +1095,7 @@ function budgetBalanceBridge(state,ledger,rows,view,b,range,bank,coverage){
   {label:"Bogførte faste udgifter kontra budget",amount:money(cash.expense+cents(b.expense))},
   {label:"Opsparing kontra samlet banksaldo",amount:money(cash.savings+cents(b.savings))},
   {label:"Bogført forbrug kontra budgetfradrag",amount:money(cash.spending+spend)},
+  {label:"Finansiering",amount:money(cash.financing)},
   {label:"Andre bankbevægelser uden for budgettet",amount:money(cash.other)},
   {label:"Netto af interne og usikre overførsler",amount:money(cash.internal)}
  ];
@@ -1096,7 +1127,7 @@ async function spendingAction(u:string,input:any){
  if(action==="spend_move"){
   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
   const r=rows.find(x=>x.id===input.id&&x.date>=range.from&&x.date<=range.to);
-  if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.transfer||r.possibleInternal||internalKeySet(d.state).has(r.id))throw new SafeError(400,"Vælg en bogført udgift, ikke en intern overførsel.");
+  if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.transfer||r.possibleInternal||internalKeySet(d.state).has(r.id)||financingKeys(d.state).has(r.id))throw new SafeError(400,"Vælg en bogført udgift, ikke en intern overførsel.");
   if(info.ready&&!cyclePeriod(info,r.date))throw new SafeError(409,"Der findes ingen kendt lønperiode for denne dato. Vælg kalendermåned i Indstillinger.");
   if(d.state.agreements.some(a=>a.samples.some(x=>x.key===r.id)))throw new SafeError(409,"Udgiften er allerede en fast aftale.");
   if(ledger.rows.some(x=>x.fingerprint===r.id&&!x.fromSpending))throw new SafeError(409,"Udgiften er allerede registreret i budgettet.");
@@ -1217,6 +1248,11 @@ async function budgetAction(u:string,input:any){
  else if(action==="budget_savings_zero"){
   const bank=balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected);
   bindZeroSavings(d.state,bank,budgetToday(),input.fetchedAt);
+ }
+ else if(action==="budget_financing"){
+  const today=budgetToday(),archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today);rememberInternal(d.state,archive.rows);
+  const info=cycleInfo(internalClean(d.state,{rows:[]}).state,today),selected=cycleSelect(info,input.month,today);
+  changeFinancing(d.state,archive.rows,info,selected,today,input);
  }
  else if(action==="budget_finance_settings"){saveFinanceSettings(d.state,input);}
  else if(action==="budget_cycle"){
