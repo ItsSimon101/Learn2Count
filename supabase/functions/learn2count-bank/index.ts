@@ -544,6 +544,22 @@ function inspectCardFields(t,suffixes){
  return out.map(x=>x.cpan?{cpan:1,text:0,other:0}:x.text?{cpan:0,text:1,other:0}:x);
 }
 
+async function cardDetailDiagnostic(uid:string,id:string){
+ const token=await jwt();let r:Response;
+ try{r=await fetch(BASE+"/accounts/"+uid+"/transactions/"+encodeURIComponent(id),{headers:{Authorization:"Bearer "+token,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(20000)});}
+ catch{return {reason:"NETVÆRK/TIMEOUT",data:null,stop:false};}
+ if(!r.ok){
+  let code="",missingHeader=false;
+  try{const b=await r.json();const allowed=["ACCESS_DENIED","ACCOUNT_DOES_NOT_EXIST","ASPSP_ACCOUNT_NOT_ACCESSIBLE","ASPSP_ERROR","ASPSP_PSU_ACTION_REQUIRED","ASPSP_RATE_LIMIT_EXCEEDED","ASPSP_TIMEOUT","AUTHORIZATION_NOT_PROVIDED","CLOSED_SESSION","EXPIRED_SESSION","TRANSACTION_DOES_NOT_EXIST","UNAUTHORIZED_ACCESS","UNAUTHORIZED_IP","WRONG_REQUEST_PARAMETERS","WRONG_SESSION_STATUS","NOT_SUPPORTED","OPERATION_NOT_SUPPORTED"];
+   if(allowed.includes(b?.error))code=b.error;
+   missingHeader=/required psu header|psu header .{0,80}not provided/i.test([b?.message,typeof b?.detail==="string"?b.detail:""].filter(x=>typeof x==="string").join(" "));
+  }catch{}
+  return {reason:"HTTP "+r.status+(code?" / "+code:"")+(missingHeader?" / PSU-header mangler":""),data:null,stop:r.status===429||code==="ASPSP_RATE_LIMIT_EXCEEDED"};
+ }
+ try{const data=await r.json();if(data&&typeof data==="object"&&!Array.isArray(data))return {data,reason:null,stop:false};}catch{}
+ return {reason:"HTTP "+r.status+" / Tomt eller ugyldigt svar",data:null,stop:false};
+}
+
 async function detailedCardCheck(u:string,input:any){
  const suffixes=input.suffixes;
  if(!Array.isArray(suffixes)||suffixes.length!==2||suffixes.some(s=>typeof s!=="string"||!/^\d{4}$/.test(s))||suffixes[0]===suffixes[1])throw new SafeError(400,"Angiv to forskellige kortreferencer med fire cifre.");
@@ -552,7 +568,7 @@ async function detailedCardCheck(u:string,input:any){
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
  const today=budgetToday(),from=new Date(Date.parse(today+"T00:00:00Z")-29*86400000).toISOString().slice(0,10);
  const zero=()=>suffixes.map(()=>({cpan:0,text:0,other:0}));
- const result={from,to:today,list:zero(),detail:zero(),scanned:0,detailAvailable:0,detailAttempted:0,detailSucceeded:0,detailFailed:0,partial:false};
+ const result={from,to:today,list:zero(),detail:zero(),scanned:0,detailAvailable:0,detailAttempted:0,detailSucceeded:0,detailFailed:0,detailErrors:{} as Record<string,number>,partial:false};
  const add=(target,t)=>{const found=inspectCardFields(t,suffixes);found.forEach((x,i)=>{target[i].cpan+=x.cpan;target[i].text+=x.text;target[i].other+=x.other;});return found;};
  const seen=new Set(),candidates:any[]=[];let pages=0;const deadline=Date.now()+65000;
  for(const a of session.accounts.filter(x=>uuid(x.uid))){
@@ -591,10 +607,10 @@ async function detailedCardCheck(u:string,input:any){
   const batch=sample.slice(i,i+2);result.detailAttempted+=batch.length;
   const statuses=await Promise.all(batch.map(async c=>{
    try{
-    const t=await eb("/accounts/"+c.uid+"/transactions/"+encodeURIComponent(c.id));
-    if(!t||typeof t!=="object"||Array.isArray(t))throw Error();
-    add(result.detail,t);result.detailSucceeded++;return false;
-   }catch(e){result.detailFailed++;return e instanceof SafeError&&e.status===429;}
+    const response=await cardDetailDiagnostic(c.uid,c.id);
+    if(!response.data){result.detailFailed++;const reason=response.reason||"Ukendt";result.detailErrors[reason]=(result.detailErrors[reason]||0)+1;return response.stop;}
+    add(result.detail,response.data);result.detailSucceeded++;return false;
+   }catch(e){result.detailFailed++;result.detailErrors["Intern testfejl"]=(result.detailErrors["Intern testfejl"]||0)+1;return false;}
   }));
   if(statuses.some(Boolean)){result.partial=true;break;}
  }
