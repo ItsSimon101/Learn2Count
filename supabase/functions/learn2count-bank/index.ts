@@ -1034,7 +1034,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  const displayRows=archive.rows.filter(r=>privatePurchaseMask(d.state,analysis.links.get(r.id)?.original?.id)!==null?false:true);
  const insights=financeInsights(bankHistory.periods,monthAt,monthIndex,cycleDay,minor);
  const paymentTrends=paymentChanges({...d.state,insightMovedKeys:[...moved]},info,today,monthAt,monthIndex,minor,privatePurchaseMask);
- return {...view,...result,bankHistory,budgetCashTrace,insights,paymentTrends,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,sharedBalanceSplit:sharedBalanceSplit(d.state,bank,chooseSavingsAccount,minor),financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ return {...view,...result,spendingEnabled:!!d.state.spendingEnabled,bankHistory,budgetCashTrace,insights,paymentTrends,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,sharedBalanceSplit:sharedBalanceSplit(d.state,bank,chooseSavingsAccount,minor),financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -1417,6 +1417,16 @@ function ledgerRefunds(ledger,analysis){
   return {...r,amount:Math.max(0,minor(r.amount)-amount)/100,originalAmount:r.amount,refundAmount:amount/100};
  })};
 }
+function countedSpending(r){return !r.excluded&&!r.alreadyBudgeted;}
+
+function actualPeriodAmounts(p,adjustments,minor,historicalReporting){
+ // The monthly spending figure is exactly the same net sum as Forbrug.
+ // Retain the separately calculated cash classification as a diagnostic.
+ const spending=minor(p.total),classificationDifference=p.spending-spending;
+ const financial=historicalReporting(p.income,p.expense,p.savings,spending,p.rawMovement,adjustments,minor);
+ return {...financial,spending:spending/100,classificationDifference:classificationDifference/100};
+}
+
 function periodSpendingHistory(state,archive,ledger,info,today,analysis){
  const blocks=archive.blocks||[];if(!blocks.length)return [];
  const start=blocks.map(b=>b.month).sort()[0];
@@ -1427,7 +1437,7 @@ function periodSpendingHistory(state,archive,ledger,info,today,analysis){
   if(!used.some(Boolean))return null;
   const complete=coversSpendingRange(blocks,p.from,p.to,monthAt,monthIndex,cycleDay);
   const view=spendView(state,archive.rows,ledger,p,analysis);
-  return {month:p.month,from:p.from,to:p.to,open:!!p.open,complete,total:view.rows.filter(r=>!r.excluded&&!r.alreadyBudgeted).reduce((n,r)=>n+minor(r.amount),0)/100};
+  return {month:p.month,from:p.from,to:p.to,open:!!p.open,complete,total:view.rows.filter(countedSpending).reduce((n,r)=>n+minor(r.amount),0)/100};
  }).filter(Boolean);
 }
 
@@ -1523,8 +1533,8 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
  const currentIds=new Set((bank?.accounts||[]).map(a=>a.id));
  const cashRows=[...rowsByPeriod.values()].map(p=>{
   const adjustments=reportingAdjustments(state).filter(a=>a.date>=p.from&&a.date<=p.to);
-  const financial=historicalReporting(p.income,p.expense,p.savings,p.spending,p.rawMovement,adjustments,minor);
-  return {month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,...financial,expense:p.expense/100,fixedExpense:p.fixedExpense/100,savings:p.savings/100,spending:p.spending/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,rawMovement:p.rawMovement/100,internalMovement:p.internalMovement/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100};
+  const financial=actualPeriodAmounts(p,adjustments,minor,historicalReporting);
+  return {month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,...financial,expense:p.expense/100,fixedExpense:p.fixedExpense/100,savings:p.savings/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,rawMovement:p.rawMovement/100,internalMovement:p.internalMovement/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100};
  });
  const snapshot=state.lastFetch?.to||null;
  const usable=bank?.enabled&&bank.bookedTotal!==null&&Number.isFinite(bank.bookedTotal)&&snapshot&&bank.accounts?.length===bank.expectedCount&&bank.accounts.every(a=>a.booked?.date===snapshot);
@@ -1618,7 +1628,7 @@ function spendingInsights(range,activePeriod,info,today,blocks,viewRows,monthAt,
  function aggregate(w){
   const categories=new Map();let total=0,hidden=false;
   for(const r of viewRows){
-   if(r.excluded||r.date<w.from||r.date>w.to||!Number.isFinite(r.amount))continue;
+   if(!countedSpending(r)||r.date<w.from||r.date>w.to||!Number.isFinite(r.amount))continue;
    const n=minor(r.amount);total+=n;
    if(r.privateMask===1||r.privateMask===-1)hidden=true;
    categories.set(r.category,(categories.get(r.category)||0)+n);
@@ -1862,7 +1872,7 @@ function auditSnapshot(state,archive,ledger,info,range,bank,combined,view,analys
  const agreementRows=(combined.rows||[]).map(r=>({ref:agreements.get(r.id)||null,kind:r.kind,method:r.method,cadence:r.cadence,expectedCents:Number.isFinite(r.expected)?minor(r.expected):null,actualCents:Number.isFinite(r.actual)?minor(r.actual):null,uncertain:!!r.uncertain,manualConfirmation:!!r.manualConfirmation}));
  const manualRows=(combined.manual||[]).map(r=>({kind:r.kind,amountCents:minor(r.amount),confirmed:!!r.confirmed,recurring:!!r.recurring,matchedAgreement:agreements.get(r.matched)||null,fromSpending:!!r.fromSpending,bookingDate:r.bookingDate||null,refundCents:minor(r.refundAmount||0)}));
  const centsOrNull=n=>Number.isFinite(n)?minor(n):null;
- const hist=(history?.periods||[]).filter(p=>p.to>=exportFrom).map(p=>({month:p.month,from:p.from,to:p.to,complete:!!p.complete,open:!!p.open,incomeCents:centsOrNull(p.income),expenseCents:centsOrNull(p.expense),savingsCents:centsOrNull(p.savings),spendingCents:centsOrNull(p.spending),resultCents:centsOrNull(p.result),reportedResultCents:centsOrNull(p.reportedResult),rawMovementCents:centsOrNull(p.rawMovement),internalMovementCents:centsOrNull(p.internalMovement),financingMovementCents:centsOrNull(p.financingMovement),refundTimingCents:centsOrNull(p.refundTiming),adjustmentCents:centsOrNull(p.adjustment),openingBalanceCents:centsOrNull(p.openingBalance?.booked),closingBalanceCents:centsOrNull(p.closingBalance?.booked),reportingAdjustmentCents:(p.reportingAdjustments||[]).reduce((n,a)=>n+minor(a.amount),0)}));
+ const hist=(history?.periods||[]).filter(p=>p.to>=exportFrom).map(p=>({month:p.month,from:p.from,to:p.to,complete:!!p.complete,open:!!p.open,incomeCents:centsOrNull(p.income),expenseCents:centsOrNull(p.expense),savingsCents:centsOrNull(p.savings),spendingCents:centsOrNull(p.spending),resultCents:centsOrNull(p.result),classificationDifferenceCents:centsOrNull(p.classificationDifference),reportedResultCents:centsOrNull(p.reportedResult),rawMovementCents:centsOrNull(p.rawMovement),internalMovementCents:centsOrNull(p.internalMovement),financingMovementCents:centsOrNull(p.financingMovement),refundTimingCents:centsOrNull(p.refundTiming),adjustmentCents:centsOrNull(p.adjustment),openingBalanceCents:centsOrNull(p.openingBalance?.booked),closingBalanceCents:centsOrNull(p.closingBalance?.booked),reportingAdjustmentCents:(p.reportingAdjustments||[]).reduce((n,a)=>n+minor(a.amount),0)}));
  return {schema:"learn2count-owner-audit-v1",currency:"DKK",unit:"integer øre; transaction credits positive, debits negative",createdAt:new Date().toISOString(),exportFrom,exportTo:range.to,budgetPeriod:{from:range.from,to:range.to,month:combined.month},scope:{excludedPrivateAccounts:excluded.size,knownSharedAccounts:accounts.length,unknownAccountOrInvalidRowsOmitted:unknown.count,ownerAssumedReturns:(archive.rows||[]).filter(r=>r.ownerAssumedReturn&&r.date>=exportFrom&&r.date<=range.to).reduce((a,r)=>({count:a.count+1,outgoingCents:a.outgoingCents+minor(r.amount)}),{count:0,outgoingCents:0}),privatePurchases:"Aggregated per budget period; no individual details",identifiers:"Export-local aliases only; no bank text or credentials"},snapshot:{bookedTotalCents:centsOrNull(bank.bookedTotal),expectedAccountCount:bank.expectedCount??null,fetchedAt:bank.fetchedAt||null,lastSync:state.lastSync||null,accounts:accounts.map(a=>({ref:accountAliases.get(a.id),isSavings:a.id===savingId,bookedCents:centsOrNull(a.booked?.amount),bookedDate:a.booked?.date||null,availableCents:centsOrNull(a.available?.amount)}))},currentCalculation:trace,cash:cash?{ready:!!cash.ready,independent:!!cash.independent,openingCents:centsOrNull(cash.opening),movementCents:centsOrNull(cash.movement),actualCents:centsOrNull(cash.actual),bookedCents:centsOrNull(cash.booked),differenceCents:centsOrNull(cash.difference),forecastCents:centsOrNull(cash.forecast),pending:cash.pending?Object.fromEntries(["income","expense","savings"].map(k=>[k,centsOrNull(cash.pending[k])])):null,from:cash.from||null,to:cash.to||null}:null,closing:closing?{date:closing.date,bookedCents:centsOrNull(closing.booked),freeCents:centsOrNull(closing.free),protectedCents:centsOrNull(closing.protected),estimated:!!closing.estimated}:null,coverage:coverage.filter(b=>b.month>=exportFrom.slice(0,7)+"-01"&&b.month<=range.to.slice(0,7)+"-01").map(b=>({month:b.month,requestedFrom:b.requestedFrom||null,checkedThrough:b.checkedThrough||null,skipped:b.skipped||0,unidentified:b.unidentified||0})),budgetAgreements:agreementRows,manualBudgetRows:manualRows,history:hist,transactions:transactionRows,undisclosedTotals:[...privateAggregate.values()]};
 }
 
@@ -1955,7 +1965,7 @@ async function spendingAction(u:string,input:any){
   const oldDecoded=(old||[]).map((p:any)=>({...unseal(p.state),month:p.month}));
   if(previousFrom&&coversSpendingRange(oldDecoded,previousFrom,previousTo,monthAt,monthIndex,cycleDay)&&coversSpendingRange(decoded,range.from,range.to,monthAt,monthIndex,cycleDay)){
    const oldView=spendView(d.state,rows,ledger,{from:previousFrom,to:previousTo},analysis);
-   comparison={from:previousFrom,to:previousTo,total:Math.round(oldView.rows.filter((r:any)=>!r.excluded).reduce((n:number,r:any)=>n+r.amount,0)*100)/100};
+   comparison={from:previousFrom,to:previousTo,total:oldView.rows.filter(countedSpending).reduce((n:number,r:any)=>n+minor(r.amount),0)/100};
   }
  }
  const view=spendView(d.state,rows,ledger,range,analysis);
@@ -1965,7 +1975,9 @@ async function spendingAction(u:string,input:any){
  const spendingComparison=spendingInsights(range,activePeriod,info,today,rawArchive.blocks,comparisonRows,monthAt,monthIndex,cycleDay,coversSpendingRange,minor);
  const bank=balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected);
  const currentBudget=range.to===today&&(activePeriod?.open||(!info.ready&&sameMonth));
- const {cashRange,cashBlocks,cashView,cash,reserve,closing,daily,moneyTrace}=periodCashContext(d.state,archive,ledger,info,today,combined,analysis,bank,range,view,b,currentBudget,!!(activePeriod||sameMonth));
+ const actualPeriod=(activePeriod||(!info.ready&&sameMonth))?historicalCash(d.state,archive,ledger,info,today,analysis,bank).periods.find(p=>p.from===range.from&&p.to===range.to)||null:null;
+ const displayBudget=actualPeriod&&!currentBudget?actualPeriod:b;
+ const {cashRange,cashBlocks,cashView,cash,reserve,closing,daily,moneyTrace}=periodCashContext(d.state,archive,ledger,info,today,combined,analysis,bank,range,view,displayBudget,currentBudget,!!(activePeriod||sameMonth));
  const reconciliation=currentBudget?budgetBalanceBridge(d.state,ledger,rows,cashView,b,cashRange,bank,cashBlocks):null;
  if(audit){
   const exportFrom=input.scope==="current"?range.from:monthAt(monthIndex(today)-11);
@@ -1981,9 +1993,9 @@ async function spendingAction(u:string,input:any){
   return auditSnapshot(d.state,archive,ledger,info,range,bank,combined,view,analysis,moneyTrace,cash,closing,rawArchive.blocks,history,exportFrom,minor,privatePurchaseMask,financingKeys,internalKeySet,chooseSavingsAccount,spendCategories,spendProviders);
  }
  const limits=financeSettings(d.state).limits;
- const categoryTotals={};for(const r of view.rows)if(!r.excluded)categoryTotals[r.category]=(categoryTotals[r.category]||0)+minor(r.amount);
+ const categoryTotals={};for(const r of view.rows)if(countedSpending(r))categoryTotals[r.category]=(categoryTotals[r.category]||0)+minor(r.amount);
  const categoryGoals=(activePeriod||(!info.ready&&sameMonth))?Object.entries(limits).map(([category,limit])=>({category,limit,spent:(categoryTotals[category]||0)/100})):[]; 
- return {enabled:true,connected:!!conn.connected,sharedAccountCount:scope.excludedCount,...view,reconciliation,cash,closing,moneyTrace,comparison,spendingComparison,reserve,daily,categoryGoals,consent:consentNotice(conn),refunds:{matched:[...analysis.links.values()].filter(x=>x.original.date>=range.from&&x.original.date<=range.to).length,unmatched:analysis.uncertain.filter(id=>rows.some(r=>r.id===id&&r.date>=range.from&&r.date<=range.to)).length},categories:spendCategories,from:range.from,to:range.to,coverageComplete:coversSpendingRange(decoded,range.from,range.to,monthAt,monthIndex,cycleDay),coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&b?b.income-b.expense-b.savings:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+ return {enabled:true,connected:!!conn.connected,sharedAccountCount:scope.excludedCount,...view,actualPeriod,reconciliation,cash,closing,moneyTrace,comparison,spendingComparison,reserve,daily,categoryGoals,consent:consentNotice(conn),refunds:{matched:[...analysis.links.values()].filter(x=>x.original.date>=range.from&&x.original.date<=range.to).length,unmatched:analysis.uncertain.filter(id=>rows.some(r=>r.id===id&&r.date>=range.from&&r.date<=range.to)).length},categories:spendCategories,from:range.from,to:range.to,coverageComplete:coversSpendingRange(decoded,range.from,range.to,monthAt,monthIndex,cycleDay),coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&displayBudget?(minor(displayBudget.income)-minor(displayBudget.expense)-minor(displayBudget.savings))/100:null,allowanceProjected:activePeriod?activePeriod.open:selected===info.currentMonth,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
 async function budgetSync(u:string,months:number,automatic=false){
