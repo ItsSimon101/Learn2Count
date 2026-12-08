@@ -1032,17 +1032,44 @@ function unifiedLedger(state:any,ledger:any,selected:string,today:string,current
   if(m===selected)for(const a of forecast)add(projections,a.kind,a.actual??a.expected);
  }
  const history=[...months.values()].filter(b=>b.month<=now).sort((a,b)=>b.month.localeCompare(a.month)).map(b=>({...b,income:b.income/100,expense:b.expense/100,savings:b.savings/100}));
- const selectedManual=manual.filter(r=>r.month===selected).map(r=>({id:r.id,name:r.name,kind:r.kind,amount:Number(r.amount),confirmed:r.confirmed,recurring:r.recurring,fromSpending:!!r.fromSpending,bookingDate:r.bookingDate||null,refundAmount:r.refundAmount||0,originalAmount:r.originalAmount??null,matched:matched.get(r.id)??null,possibleDuplicate:collisions.has(r.id),explicit:links[r.id]??null}));
+ const selectedManual=manual.filter(r=>r.month===selected).map(r=>({id:r.id,name:r.name,kind:r.kind,amount:Number(r.amount),confirmed:r.confirmed,recurring:r.recurring,fromSpending:!!r.fromSpending,autoSingleExpense:!!r.autoSingleExpense,bookingDate:r.bookingDate||null,refundAmount:r.refundAmount||0,originalAmount:r.originalAmount??null,matched:matched.get(r.id)??null,possibleDuplicate:collisions.has(r.id),explicit:links[r.id]??null}));
  return {rows:bankRows,history,manual:selectedManual,projection:{income:projections.income/100,expense:projections.expense/100,savings:projections.savings/100},matchedCount:matched.size,possibleDuplicates:collisions.size};
 }
+function autoSingleExpenseLedger(state,archive,ledger,info,minor,monthAt,monthIndex,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,hash,budgetText){
+ const existing=ledger.rows||[],claimed=new Set(existing.map(r=>r.fingerprint).filter(Boolean));
+ for(const a of state.agreements||[])for(const sample of a.samples||[])claimed.add(sample.key);
+ const internal=internalKeySet(state),financing=financingKeys(state),excluded=new Set(state.excludedAccountIds||[]),keep=state.autoSingleExpenseKeep||{};
+ const rows=[];
+ for(const r of archive.rows||[]){
+  if(!r.id||claimed.has(r.id)||!Number.isFinite(r.amount)||minor(r.amount)<80000||!r.accountId||excluded.has(r.accountId)||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||internal.has(r.id)||financing.has(r.id)||r.refund||privatePurchaseMask(state,r.id)!==null||keep[r.id]===true)continue;
+  const category=(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
+  if(!category||category==="Dagligvarer"||category==="Ikke forbrug")continue;
+  // Never infer that a personal transfer is a purchase merely from its size.
+  const label=budgetText(r.merchant),description=String(r.description||"");
+  if(ownerNameLabel(r,hash,budgetText)||/^(?:til|fra|overført|overfort|overfoert|overførsel|overforsel|overfoersel)(?: |$)/u.test(label)||/^\s*(?:til|fra)\s+(?:[-:> ]*\d|konto|lån|laan)/iu.test(description)||r.ownerReturnDestinationToken||transferClue(r)||loanRepaymentClue(r))continue;
+  const purchase=clearPurchase({...r,category});
+  if(!purchase)continue;
+  const p=info.ready?cyclePeriod(info,r.date):null;
+  if(info.ready&&!p)continue;
+  const calendar=monthAt(monthIndex(r.date)),month=p?.month||calendar;
+  // An unlinked manually entered expense could be the same payment. Keep it
+  // out of automatic import if the amount and period already match.
+  if(existing.some(x=>!x.fingerprint&&x.kind==="expense"&&(x.month===month||x.month===calendar)&&Number.isFinite(Number(x.amount))&&minor(Number(x.amount))===minor(r.amount)))continue;
+  rows.push({id:"auto-single:"+r.id,fingerprint:r.id,month,bookingDate:r.date,name:String(r.merchant||"Enkeltudgift").slice(0,150),kind:"expense",amount:minor(r.amount)/100,confirmed:true,recurring:false,fromSpending:true,autoSingleExpense:true});
+  claimed.add(r.id);
+ }
+ return {...ledger,rows:[...existing,...rows]};
+}
+
 async function unifiedView(u:string,d:any,m:unknown,connected:boolean){
  await refreshStoredInternal(u,d.state);
  const today=budgetToday(),rawArchive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today),rawLedger=await rpc("l2c_budget_ledger",{p_owner:u});
  rememberInternal(d.state,rawArchive.rows);
  const scope=sharedScope(d.state,rawArchive,rawLedger),rawState=d.state;d={...d,state:scope.state};
- const archive=scope.archive,ledger=scope.ledger;
+ const archive=scope.archive;
  const filtered=internalClean(d.state,{rows:[]}),clean={...d,state:filtered.state};
  const info=cycleInfo(clean.state,today),selected=cycleSelect(info,m,today);
+ const ledger=autoSingleExpenseLedger(d.state,archive,scope.ledger,info,minor,monthAt,monthIndex,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,hash,budgetText);
  const moved=new Set((ledger.rows||[]).filter(r=>r.fromSpending&&r.confirmed).map(r=>r.fingerprint));
  clean.state={...clean.state,suggestions:(clean.state.suggestions||[]).filter(a=>!a.samples.some(r=>moved.has(r.key)))};
  const view=budgetView(clean,selected,connected);
@@ -1901,7 +1928,7 @@ function auditSnapshot(state,archive,ledger,info,range,bank,combined,view,analys
    const period=info.ready?info.periods.find(p=>r.date>=p.from&&r.date<=p.to)?.month:r.date.slice(0,7)+"-01";
    const key=period||"outside_budget",g=privateAggregate.get(key)||{period:key,count:0,netCents:0};g.count++;g.netCents+=amount;privateAggregate.set(key,g);continue;
   }
-  transactionRows.push({ref:alias(r.id),account:accountAliases.get(r.accountId),date:r.date,amountCents:amount,classification,category:category(r),provider:!r.sharedBoundary&&knownProviders.has(r.merchant)?r.merchant:null,agreement:a?agreements.get(a.id):null,alreadyBudgeted:!!v?.alreadyBudgeted,excludedFromSpending:!!v?.excluded,shownInSpending:!!v&&countedSpending(v),spendingAttributedDate:v?.date||null,movedToBudget:!!m?.fromSpending,refundOf:link&&!hidden(link.original.id)?alias(link.original.id):null,refundAttributedTo:link?.original?.date||null,transferEvidence:{internal:!!r.internalExact,possible:!!r.possibleInternal,external:!!r.externalExact,transfer:!!r.transfer,remembered:internal.has(r.id),target:accountLabel(r.targetAccountId),paired:accountLabel(r.pairedAccountId)},review:(()=>{
+  transactionRows.push({ref:alias(r.id),account:accountAliases.get(r.accountId),date:r.date,amountCents:amount,classification,category:category(r),provider:!r.sharedBoundary&&knownProviders.has(r.merchant)?r.merchant:null,agreement:a?agreements.get(a.id):null,alreadyBudgeted:!!v?.alreadyBudgeted,excludedFromSpending:!!v?.excluded,shownInSpending:!!v&&countedSpending(v),spendingAttributedDate:v?.date||null,movedToBudget:!!m?.fromSpending,autoSingleExpense:!!m?.autoSingleExpense,refundOf:link&&!hidden(link.original.id)?alias(link.original.id):null,refundAttributedTo:link?.original?.date||null,transferEvidence:{internal:!!r.internalExact,possible:!!r.possibleInternal,external:!!r.externalExact,transfer:!!r.transfer,remembered:internal.has(r.id),target:accountLabel(r.targetAccountId),paired:accountLabel(r.pairedAccountId)},review:(()=>{
    const e=destinationEvidence(state,r,hash);
    const name=ownerNameLabel(r,hash,budgetText)?"Simon":budgetText(r.merchant)==="til"?"Til":null;
    const loan=loanRepaymentClue(r);
@@ -1910,7 +1937,7 @@ function auditSnapshot(state,archive,ledger,info,range,bank,combined,view,analys
   })()});
  }
  const agreementRows=(combined.rows||[]).map(r=>({ref:agreements.get(r.id)||null,kind:r.kind,method:r.method,cadence:r.cadence,expectedCents:Number.isFinite(r.expected)?minor(r.expected):null,actualCents:Number.isFinite(r.actual)?minor(r.actual):null,uncertain:!!r.uncertain,manualConfirmation:!!r.manualConfirmation}));
- const manualRows=(combined.manual||[]).map(r=>({kind:r.kind,amountCents:minor(r.amount),confirmed:!!r.confirmed,recurring:!!r.recurring,matchedAgreement:agreements.get(r.matched)||null,fromSpending:!!r.fromSpending,bookingDate:r.bookingDate||null,refundCents:minor(r.refundAmount||0)}));
+ const manualRows=(combined.manual||[]).map(r=>({kind:r.kind,autoSingleExpense:!!r.autoSingleExpense,amountCents:minor(r.amount),confirmed:!!r.confirmed,recurring:!!r.recurring,matchedAgreement:agreements.get(r.matched)||null,fromSpending:!!r.fromSpending,bookingDate:r.bookingDate||null,refundCents:minor(r.refundAmount||0)}));
  const centsOrNull=n=>Number.isFinite(n)?minor(n):null;
  const hist=(history?.periods||[]).filter(p=>p.to>=exportFrom).map(p=>({month:p.month,from:p.from,to:p.to,complete:!!p.complete,open:!!p.open,incomeCents:centsOrNull(p.income),expenseCents:centsOrNull(p.expense),savingsCents:centsOrNull(p.savings),spendingCents:centsOrNull(p.spending),resultCents:centsOrNull(p.result),classificationDifferenceCents:centsOrNull(p.classificationDifference),reportedResultCents:centsOrNull(p.reportedResult),rawMovementCents:centsOrNull(p.rawMovement),internalMovementCents:centsOrNull(p.internalMovement),financingMovementCents:centsOrNull(p.financingMovement),refundTimingCents:centsOrNull(p.refundTiming),adjustmentCents:centsOrNull(p.adjustment),openingBalanceCents:centsOrNull(p.openingBalance?.booked),closingBalanceCents:centsOrNull(p.closingBalance?.booked),reportingAdjustmentCents:(p.reportingAdjustments||[]).reduce((n,a)=>n+minor(a.amount),0)}));
  return {schema:"learn2count-owner-audit-v1",currency:"DKK",unit:"integer øre; transaction credits positive, debits negative",createdAt:new Date().toISOString(),exportFrom,exportTo:range.to,budgetPeriod:{from:range.from,to:range.to,month:combined.month},scope:{excludedPrivateAccounts:excluded.size,knownSharedAccounts:accounts.length,unknownAccountOrInvalidRowsOmitted:unknown.count,ownerAssumedReturns:(archive.rows||[]).filter(r=>r.ownerAssumedReturn&&r.date>=exportFrom&&r.date<=range.to).reduce((a,r)=>({count:a.count+1,outgoingCents:a.outgoingCents+minor(r.amount)}),{count:0,outgoingCents:0}),privatePurchases:"Aggregated per budget period; no individual details",identifiers:"Export-local aliases only; no bank text or credentials"},snapshot:{bookedTotalCents:centsOrNull(bank.bookedTotal),expectedAccountCount:bank.expectedCount??null,fetchedAt:bank.fetchedAt||null,lastSync:state.lastSync||null,accounts:accounts.map(a=>({ref:accountAliases.get(a.id),isSavings:a.id===savingId,bookedCents:centsOrNull(a.booked?.amount),bookedDate:a.booked?.date||null,availableCents:centsOrNull(a.available?.amount)}))},currentCalculation:trace,cash:cash?{ready:!!cash.ready,independent:!!cash.independent,openingCents:centsOrNull(cash.opening),movementCents:centsOrNull(cash.movement),actualCents:centsOrNull(cash.actual),bookedCents:centsOrNull(cash.booked),differenceCents:centsOrNull(cash.difference),forecastCents:centsOrNull(cash.forecast),pending:cash.pending?Object.fromEntries(["income","expense","savings"].map(k=>[k,centsOrNull(cash.pending[k])])):null,from:cash.from||null,to:cash.to||null}:null,closing:closing?{date:closing.date,bookedCents:centsOrNull(closing.booked),freeCents:centsOrNull(closing.free),protectedCents:centsOrNull(closing.protected),estimated:!!closing.estimated}:null,coverage:coverage.filter(b=>b.month>=exportFrom.slice(0,7)+"-01"&&b.month<=range.to.slice(0,7)+"-01").map(b=>({month:b.month,requestedFrom:b.requestedFrom||null,checkedThrough:b.checkedThrough||null,skipped:b.skipped||0,unidentified:b.unidentified||0})),budgetAgreements:agreementRows,manualBudgetRows:manualRows,history:hist,transactions:transactionRows,undisclosedTotals:[...privateAggregate.values()]};
@@ -1983,7 +2010,7 @@ async function spendingAction(u:string,input:any){
   else{d.state.spendOverrides=d.state.spendOverrides||{};d.state.spendOverrides[r.id]=input.category;}
   await budgetSave(u,d);
  }else if(action!=="spend_status"&&!audit)throw new SafeError(400,"Ukendt forbrugshandling.");
- scope=sharedScope(d.state,rawArchive,ledger);d.state=scope.state;archive=scope.archive;rows=archive.rows;ledger=scope.ledger;
+ scope=sharedScope(d.state,rawArchive,ledger);d.state=scope.state;archive=scope.archive;rows=archive.rows;ledger=autoSingleExpenseLedger(d.state,archive,scope.ledger,info,minor,monthAt,monthIndex,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,hash,budgetText);
  const dates=await cycleReceipts(u,ledger,info);
  const selected=activePeriod?.month||monthAt(monthIndex(range.from));
  const analysis=refundMatches(d.state,rows,ledger),netLedger=ledgerRefunds(ledger,analysis);
@@ -2086,6 +2113,19 @@ function excludeSharedAccount(state,bank,input,excludedAccountIds,chooseSavingsA
 async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(action==="budget_unmove"){
+  if(typeof input.id==="string"&&/^auto-single:[0-9a-f]{64}$/.test(input.id)){
+   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen først.");
+   const d=await budgetRead(u),today=budgetToday(),archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today);
+   const rawLedger=await rpc("l2c_budget_ledger",{p_owner:u});
+   rememberInternal(d.state,archive.rows);
+   const scope=sharedScope(d.state,archive,rawLedger),info=cycleInfo(internalClean(scope.state,{rows:[]}).state,today);
+   const derived=autoSingleExpenseLedger(scope.state,scope.archive,scope.ledger,info,minor,monthAt,monthIndex,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,hash,budgetText);
+   const row=derived.rows.find(r=>r.id===input.id&&r.autoSingleExpense);
+   if(!row)throw new SafeError(404,"Udgiften findes ikke længere.");
+   d.state.autoSingleExpenseKeep={...(d.state.autoSingleExpenseKeep||{}),[row.fingerprint]:true};
+   await budgetSave(u,d);
+   return await unifiedView(u,d,input.month,!!conn.connected);
+  }
   if(!uuid(input.id))throw new SafeError(400,"Ugyldig udgift.");
   const d=await budgetRead(u);
   const ledger=await rpc("l2c_budget_ledger",{p_owner:u});
@@ -2093,6 +2133,11 @@ async function budgetAction(u:string,input:any){
   if(!r||!r.bookingDate)throw new SafeError(404,"Udgiften findes ikke længere.");
   const original=d.state.spendingEnabled?(await netArchive(u,d.state)).find(x=>x.id===r.fingerprint):null;
   if(!original)throw new SafeError(409,"Den oprindelige postering findes ikke i forbrugshistorikken. Udgiften er bevaret i Budget.");
+  // A deliberate move back also overrides the automatic threshold.
+  if(minor(original.amount)>=80000&&d.state.autoSingleExpenseKeep?.[r.fingerprint]!==true){
+   d.state.autoSingleExpenseKeep={...(d.state.autoSingleExpenseKeep||{}),[r.fingerprint]:true};
+   await budgetSave(u,d);
+  }
   if(!await rpc("l2c_spend_unmove",{p_owner:u,p_id:input.id}))throw new SafeError(404,"Udgiften findes ikke længere.");
   return await unifiedView(u,d,input.month,!!conn.connected);
  }
