@@ -981,6 +981,25 @@ const spendProviders=[
  ["Sundhed & pleje","Matas",/\bmatas\b/],["Bolig & husholdning","IKEA",/\bikea\b/],["Bolig & husholdning","JYSK",/\bjysk\b/],["Bolig & husholdning","Bauhaus",/\bbauhaus\b/],
  ["Rejser","Booking.com",/\bbooking com\b/],["Rejser","Airbnb",/\bairbnb\b/],["Rejser","Ryanair",/\bryanair\b/],["Rejser","SAS",/\bsas (?:air|airlines|scandinavian)\b/]
 ] as const;
+function reviewedSpendCategory(name){
+ // Specific business and service aliases only. Never classify personal names,
+ // anonymous payment processors, or generic transfers from amount or frequency.
+ const text=name.replace(/^(?:(?:dankort|visa|mastercard) (?:køb|koeb|betaling) |kortkøb |kortbetaling |mobilepay |mob pay |paypal )+/u,"");
+ const aliases=[
+ ["Dagligvarer",/^(?:brf (?:sb hvals(?:ø|o)|br vipper(?:ø|o)d|br vig lyng)|den kinesiske k(?:ø|oe|o)bm(?:and)?|eleven b\d+|7 eleven|slikland|trekroner kiosk|spar borrevejle|super u|u express|u magilu|utile \S+|auchan|billa belehradska|potraviny vecerka|albert vam dekuje|z market praha|epicerie|mercatu di foni)(?: |$)/u],
+ ["Transport & opladning",/^(?:k(?:ø|oe|o)rekort udgift|k(?:ø|oe|o)reproevebooking|k(?:ø|oe|o)repr(?:ø|oe|o)vebooking|adtyres|skorstensgaard|til dmr period afgift|statoil|wash world|drivr|dpp zoo praha|benassi station)(?: |$)/u],
+ ["Sundhed & pleje",/^(?:himmelev tandlægeh(?:us)?|roskilde dom apote(?:k)?|trekroner l(?:ø|oe|o)ve apo(?:tek)?|elome com|rossmann|dm dekuje za vas naku|clubtan|sygeforsikringen danmark|luxplus|klarna luxplus|thiele briller|rituals cosmetics)(?: |$)/u],
+ ["Bolig & husholdning",/^(?:maxi zoo|roskilde dyreklini(?:k)?|dyr i centrum)(?: |$)/u],
+ ["Shopping",/^(?:mr m(?:ø|oe|o)llbach|magasin lyngby|klarna na kd com|decathlon|photomaton|nacres souvenirs|heinemann duty free|flying tiger|pametni mince)(?: |$)/u],
+ ["Restaurant & takeaway",/^(?:dlet ro s torv|d let ro s torv|kitchen soul|cafeteria il lago|ny asien|ju xin yuan|bash burger|danish ground beef|meal4u|espresso house\d+|kaffestuen|hooked aps|tapadeltoro|bella capri|tommi s burger joi(?:nt)?|mcddk\d+roskilde\d*|mcdkoge|mcdkongensnytorv|paul praha|boulangerie paul|burger maniac|pigemiddag|bjarnes p(?:ø|oe|o)lser|bar brass aria|jacobs durumbar)(?: |$)/u],
+ ["Underholdning",/^(?:kim larsen s tivol(?:i)?|garbos|bip bip bar|proud mary cph|apple com bill itunes com|mulligans irish pu(?:b)?|warhammer|soho roskilde|world games jukebox|kb hallen|dansk bjergklub|g2a com)(?: |$)/u],
+ ["Rejser",/^sas d a t zonza(?: |$)/u],
+ ["Dagligvarer",/^too good to go(?: |$)/u]
+ ];
+ const matches=new Set(aliases.filter(([,pattern])=>pattern.test(text)).map(([category])=>category));
+ return matches.size===1?[...matches][0]:null;
+}
+
 function improvedSpendCategory(row,normalize,providers){
  // A category-only overlay. Never alter merchant identity, receipts, cash or transfer flags.
  if(row.category!=="Øvrigt"||row.transfer||row.possibleInternal||row.internalExact||row.sharedBoundary)return row.category;
@@ -1003,6 +1022,8 @@ function improvedSpendCategory(row,normalize,providers){
   return found;
  };
  const name=normalize(row.merchant),description=normalize(row.description);
+ const reviewed=reviewedSpendCategory(name);
+ if(reviewed)return reviewed;
  // Merchant label takes precedence; conflicting clues in the same source remain unresolved.
  const direct=matches(name);
  if(/^(?:normal|normal dk)(?: |$)/u.test(name))direct.add("Shopping");
