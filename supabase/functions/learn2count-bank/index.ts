@@ -1064,7 +1064,7 @@ function autoSingleExpenseLedger(state,archive,ledger,info,minor,monthAt,monthIn
 
 function planningSettings(state){
  const p=state.futurePlanning;
- return {version:Number.isSafeInteger(p?.version)?p.version:0,spending:Number.isSafeInteger(p?.spending)?p.spending:null,entries:Array.isArray(p?.entries)?p.entries:[],strategy:["dynamic","fixed","goals","off"].includes(p?.strategy)?p.strategy:"dynamic",buffer:Number.isSafeInteger(p?.buffer)?p.buffer:300000,fixed:Number.isSafeInteger(p?.fixed)?p.fixed:0,goalDates:p?.goalDates&&typeof p.goalDates==="object"&&!Array.isArray(p.goalDates)?p.goalDates:{},goalOrder:Array.isArray(p?.goalOrder)?p.goalOrder:[],incomePreset:p?.incomePreset&&typeof p.incomePreset==="object"&&!Array.isArray(p.incomePreset)?p.incomePreset:{}};
+ return {version:Number.isSafeInteger(p?.version)?p.version:0,spending:Number.isSafeInteger(p?.spending)?p.spending:null,entries:Array.isArray(p?.entries)?p.entries:[],strategy:["dynamic","fixed","goals","off"].includes(p?.strategy)?p.strategy:"dynamic",buffer:Number.isSafeInteger(p?.buffer)?p.buffer:300000,fixed:Number.isSafeInteger(p?.fixed)?p.fixed:0,goalDates:p?.goalDates&&typeof p.goalDates==="object"&&!Array.isArray(p.goalDates)?p.goalDates:{},goalOrder:Array.isArray(p?.goalOrder)?p.goalOrder:[],incomePreset:p?.incomePreset&&typeof p.incomePreset==="object"&&!Array.isArray(p.incomePreset)?p.incomePreset:{},investmentMode:["fixed","share","off"].includes(p?.investmentMode)?p.investmentMode:"off",investmentMonthly:Number.isSafeInteger(p?.investmentMonthly)?p.investmentMonthly:0,investmentShare:Number.isSafeInteger(p?.investmentShare)?p.investmentShare:5000,investmentRate:Number.isSafeInteger(p?.investmentRate)?p.investmentRate:500,investmentStart:Number.isSafeInteger(p?.investmentStart)?p.investmentStart:0};
 }
 function validatePlanning(input,previous,current){
  const validCents=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
@@ -1085,7 +1085,9 @@ function validatePlanning(input,previous,current){
  const preset=input.incomePreset??previous.incomePreset??{};
  if(!preset||typeof preset!=="object"||Array.isArray(preset)||Object.keys(preset).length>150)throw new SafeError(400,"Ugyldigt indtægtspreset.");
  const incomePreset=Object.fromEntries(Object.entries(preset).map(([id,amount])=>{if(!/^[A-Za-z0-9:_-]{1,200}$/.test(id)||["__proto__","constructor","prototype"].includes(id)||id.startsWith("hidden:")||!validCents(amount))throw new SafeError(400,"Ugyldigt indtægtsbeløb.");return [id,amount];}));
- return {version:previous.version+1,spending:input.spending,entries,strategy,buffer,fixed,goalDates,goalOrder:order,incomePreset};
+ const investmentMode=input.investmentMode??previous.investmentMode??"off",investmentMonthly=input.investmentMonthly??previous.investmentMonthly??0,investmentShare=input.investmentShare??previous.investmentShare??5000,investmentRate=input.investmentRate??previous.investmentRate??500,investmentStart=input.investmentStart??previous.investmentStart??0;
+ if(!["fixed","share","off"].includes(investmentMode)||!validCents(investmentMonthly)||!validCents(investmentStart)||!Number.isSafeInteger(investmentShare)||investmentShare<0||investmentShare>10000||!Number.isSafeInteger(investmentRate)||investmentRate< -9900||investmentRate>10000)throw new SafeError(400,"Ugyldigt investeringspreset.");
+ return {version:previous.version+1,spending:input.spending,entries,strategy,buffer,fixed,goalDates,goalOrder:order,incomePreset,investmentMode,investmentMonthly,investmentShare,investmentRate,investmentStart};
 }
 function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,privateAgreements,sourceNames){
  const filtered=internalClean(state,ledger),moved=new Set((filtered.ledger.rows||[]).filter(r=>r.fromSpending&&r.confirmed&&r.fingerprint).map(r=>r.fingerprint));
