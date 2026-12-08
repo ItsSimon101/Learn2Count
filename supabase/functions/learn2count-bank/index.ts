@@ -1635,6 +1635,15 @@ function budgetBalanceBridge(state,ledger,rows,view,b,range,bank,coverage){
  return {ready:true,estimate:money(estimate),booked:bank.bookedTotal,difference:money(cents(bank.bookedTotal)-estimate),movement:money(movement),opening:money(opening),adjustments,provisional:true,incomplete:!!fetch.skipped||!!fetch.unidentified,from:range.from,to:range.to};
 }
 
+function cashForecastTrace(cash,actual,reserved,deducted,pending,minor){
+ if(!cash?.ready||!pending||![actual,reserved,deducted,cash.actual,cash.booked,pending.income,pending.expense,pending.savings].every(Number.isFinite))return null;
+ const bankCurrent=minor(cash.booked)-reserved;
+ if(bankCurrent!==actual)return null;
+ const expectedCurrent=minor(cash.actual)-reserved,netPending=pending.income-pending.expense-pending.savings;
+ const expectedRemaining=expectedCurrent+netPending,bankRemaining=actual+netPending;
+ return {allowance:expectedRemaining+deducted,remaining:expectedRemaining,expectedCurrent,bankRemaining,independent:!!cash.independent,unexplained:cash.independent?actual-expectedCurrent:null};
+}
+
 function spendingMoneyTrace(state,ledger,rows,view,b,range,cashRange,cash,closing,reserve,minor,financingKeys,internalKeySet){
  const valid=n=>Number.isFinite(n),sum=rs=>rs.reduce((n,r)=>n+minor(r.amount),0);
  const visible=(view.rows||[]).filter(r=>!r.excluded);
@@ -1671,6 +1680,7 @@ function spendingMoneyTrace(state,ledger,rows,view,b,range,cashRange,cash,closin
  const delta=Object.values(differences).reduce((n,v)=>n+v,0);
  if(delta!==actual-budget.remaining)return result;
  result.bridge={opening,movement,booked,reserved,flow,differences,delta,from:cashRange.from,to:cashRange.to,openingDerived:true};
+ result.adjusted=cashForecastTrace(cash,actual,reserved,deducted,result.pending,minor);
  return result;
 }
 
@@ -1851,6 +1861,17 @@ async function budgetSync(u:string,months:number,automatic=false){
  await saveSyncedBudget(u,d,result);
  return d;
 }
+function excludeSharedAccount(state,bank,input,excludedAccountIds,chooseSavingsAccount,SafeError){
+ const accounts=bank?.accounts||[],existing=excludedAccountIds(state);
+ if(input.confirm!==true||typeof input.id!=="string"||input.fetchedAt!==bank?.fetchedAt||!bank?.enabled||!bank.fetchedAt||accounts.length!==bank.expectedCount||new Set(accounts.map(a=>a.id)).size!==accounts.length||!accounts.every(a=>Number.isFinite(a.booked?.amount)))throw new SafeError(409,"Hent en aktuel saldo og bekræft kontoen.");
+ const selected=accounts.find(a=>a.id===input.id);
+ if(!selected||existing.has(selected.id))throw new SafeError(404,"Kontoen er ikke en del af fællesregnskabet.");
+ const saving=chooseSavingsAccount(accounts,state.savingsAccountId,state.manualSavingsAccountId);
+ if(!saving||selected.id===saving||!accounts.some(a=>a.id!==saving&&a.id!==selected.id))throw new SafeError(400,"Behold den identificerede opsparingskonto og mindst én fælles betalingskonto.");
+ state.excludedAccountIds=[...existing,selected.id];
+ delete state.cashBaseline;delete state.closedCash;
+}
+
 async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(action==="budget_unmove"){
@@ -1887,6 +1908,14 @@ async function budgetAction(u:string,input:any){
   const today=budgetToday(),archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today);rememberInternal(d.state,archive.rows);
   const info=cycleInfo(internalClean(d.state,{rows:[]}).state,today),selected=cycleSelect(info,input.month,today);
   const scope=sharedScope(d.state,archive,{rows:[]});if(scope.state.financing?.[input.id]?.derived)throw new SafeError(409,"Denne finansiering følger kontoafgrænsningen.");changeFinancing(d.state,scope.archive.rows.filter(r=>!scope.state.financing?.[r.id]?.derived),info,selected,today,input);
+ }
+ else if(action==="budget_exclude_shared_account"){
+  const bank=balanceSummary(d.state,await balanceSessionTag(u,!!conn.connected),!!conn.connected);
+  excludeSharedAccount(d.state,bank,input,excludedAccountIds,chooseSavingsAccount,SafeError);
+  const receipts=await rpc("l2c_budget_ledger",{p_owner:u});
+  const references=new Set([...(receipts.rows||[]).map(r=>r.fingerprint),...financingKeys(d.state)]);
+  const archived=await netArchive(u,d.state);
+  d.state.excludedReceiptKeys=[...new Set([...(d.state.excludedReceiptKeys||[]),...archived.filter(r=>r.accountId===input.id&&references.has(r.id)).map(r=>r.id)])];
  }
  else if(action==="budget_restore_shared_accounts"){
   if(input.confirm!==true)throw new SafeError(400,"Bekræft ændringen.");
