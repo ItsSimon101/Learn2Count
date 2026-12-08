@@ -2186,7 +2186,7 @@ function excludeSharedAccount(state,bank,input,excludedAccountIds,chooseSavingsA
 
 // Read-only private salary report. No raw private transaction text leaves this endpoint.
 function privateSalaryText(text){return /(?:^| )(?:løn(?:overførsel|udbetaling|indbetaling|regulering|korrektion|tillæg)?|salary|payroll|ferietillæg|feriepenge|feriegodtgørelse|feriebetaling|lønb[oø]nus|bonusudbetaling|provision)(?: |$)/u.test(budgetText(text));}
-function privateSalaryAccount(state){
+function privateSalaryAccount(state,rows=[],today=budgetToday()){
  const excluded=excludedAccountIds(state),ids=new Set(),label=x=>String(x||"").normalize("NFKC").trim().toLocaleLowerCase("da-DK");
  function addKey(key){if(typeof key!=="string")return;const id=key.replace(/^(?:shared-net-|private:)/,"");if(excluded.has(id))ids.add(id);}
  for(const [id,name] of Object.entries(state.netSourceNames||{}))if(label(name)==="simon løn")addKey(id);
@@ -2198,7 +2198,25 @@ function privateSalaryAccount(state){
  // Only a uniquely identified payroll reference can substitute for the named private source.
  const a=(state.agreements||[]).find(a=>a.id===state.cycle?.salaryId&&a.kind==="income"&&a.method!=="net"&&privateSalaryText(a.name));
  if(a){const matches=new Set((a.samples||[]).filter(r=>excluded.has(r.accountId)&&r.amount>0).map(r=>r.accountId));if(matches.size===1)return [...matches][0];}
- return null;
+ // Exclude explicitly named other private accounts. Only infer when exactly one account qualifies.
+ const other=new Set();
+ const excludeOther=(key)=>{if(typeof key==="string"){const id=key.replace(/^(?:shared-net-|private:)/,"");if(excluded.has(id))other.add(id);}};
+ for(const [id,name] of Object.entries(state.netSourceNames||{}))if(label(name).startsWith("josefine"))excludeOther(id);
+ for(const a of state.agreements||[])if(label(state.netSourceNames?.[a.id]||a.name).startsWith("josefine")){excludeOther(a.id);for(const k of a.netGroups||[])excludeOther(k);}
+ const candidates=new Set(rows.filter(r=>excluded.has(r.accountId)&&!other.has(r.accountId)&&privateSalaryEligible(r,today)&&privateSalaryFallback(r)).map(r=>r.accountId));
+ return candidates.size===1?[...candidates][0]:null;
+}
+function privateSalaryEligible(r,today){
+ if(typeof r.id!=="string"||!Number.isFinite(r.amount)||r.amount>=0||typeof r.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||r.date>today||r.transfer||r.possibleInternal||r.internalExact||r.refund)return false;
+ const d=new Date(r.date+"T00:00:00Z");
+ if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==r.date)return false;
+ const text=budgetText((r.description||"")+" "+(r.merchant||""));
+ return !/(?:^| )(?:refusion|refund|tilbagebetaling|retur|lån|overførsel fra egen konto)(?: |$)/u.test(text);
+}
+function privateSalaryFallback(r){
+ if(minor(-r.amount)<=1800000)return false;
+ const d=new Date(r.date+"T00:00:00Z"),last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();
+ return d.getUTCDate()>=last-10;
 }
 function privateSalaryReport(state,rows,account,today){
  const approved=new Set();
@@ -2208,13 +2226,12 @@ function privateSalaryReport(state,rows,account,today){
  }
  const unique=new Map();
  for(const r of rows){
-  if(r.accountId!==account||typeof r.id!=="string"||!Number.isFinite(r.amount)||r.amount>=0||typeof r.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||r.date>today||r.transfer||r.possibleInternal||r.internalExact||r.refund)continue;
+  if(r.accountId!==account||!privateSalaryEligible(r,today))continue;
   const text=budgetText((r.description||"")+" "+(r.merchant||""));
-  // Avoid ordinary refunds, transfers and loans even if a description mentions salary.
-  if(/\b(?:refusion|refund|tilbagebetaling|retur|lån|overførsel fra egen konto)\b/u.test(text))continue;
-  if(!approved.has(r.id)&&!privateSalaryText(text))continue;
+  const identified=approved.has(r.id)||privateSalaryText(text);
+  if(!identified&&!privateSalaryFallback(r))continue;
   const amount=minor(-r.amount);if(!Number.isSafeInteger(amount)||amount<=0)continue;
-  unique.set(r.id,{date:r.date,amount});
+  unique.set(r.id,{date:r.date,amount,estimated:!identified});
  }
  const payments=[...unique.values()].sort((a,b)=>b.date.localeCompare(a.date)||b.amount-a.amount);
  const monthly=new Map();
@@ -2227,10 +2244,10 @@ async function privateSalaryAction(u:string,input:any){
  if(result==="locked")throw new SafeError(429,"For mange forsøg. Prøv igen om 15 minutter.");
  if(result==="unconfigured")throw new SafeError(503,"Privat lønvisning mangler opsætning.");
  if(result!=="ok")throw new SafeError(403,"Forkert adgangskode.");
- const d=await budgetRead(u),account=privateSalaryAccount(d.state),today=budgetToday();
- if(!account)throw new SafeError(409,"Din private lønkonto kunne ikke identificeres entydigt. Kontrollér navnet Simon Løn og kontoafgrænsningen.");
+ const d=await budgetRead(u),today=budgetToday();
  if(!d.state.spendingEnabled)throw new SafeError(409,"Synkronisér bankhistorikken, før privat løn kan vises.");
- const rows=await netArchive(u,d.state);
+ const rows=await netArchive(u,d.state),account=privateSalaryAccount(d.state,rows,today);
+ if(!account)throw new SafeError(409,"Din private lønkonto kunne ikke identificeres entydigt ud fra Simon Løn eller lønreglen. Kontrollér kontoafgrænsningen.");
  const own=rows.filter(r=>r.accountId===account&&typeof r.date==="string");
  const dates=own.map(r=>r.date).sort();
  return {...privateSalaryReport(d.state,own,account,today),from:dates[0]||null,to:dates.at(-1)||null,asOf:d.state.lastSync||null};
