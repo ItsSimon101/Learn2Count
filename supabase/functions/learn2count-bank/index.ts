@@ -1039,9 +1039,9 @@ function autoSingleExpenseLedger(state,archive,ledger,info,minor,monthAt,monthIn
  const existing=ledger.rows||[],claimed=new Set(existing.map(r=>r.fingerprint).filter(Boolean));
  for(const a of state.agreements||[])for(const sample of a.samples||[])claimed.add(sample.key);
  const internal=internalKeySet(state),financing=financingKeys(state),excluded=new Set(state.excludedAccountIds||[]),keep=state.autoSingleExpenseKeep||{};
- const rows=[];
+ const rows=[],threshold=minor(financeSettings(state).singleExpenseThreshold);
  for(const r of archive.rows||[]){
-  if(!r.id||claimed.has(r.id)||!Number.isFinite(r.amount)||minor(r.amount)<80000||!r.accountId||excluded.has(r.accountId)||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||internal.has(r.id)||financing.has(r.id)||r.refund||privatePurchaseMask(state,r.id)!==null||keep[r.id]===true)continue;
+  if(!r.id||claimed.has(r.id)||!Number.isFinite(r.amount)||minor(r.amount)<threshold||!r.accountId||excluded.has(r.accountId)||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||internal.has(r.id)||financing.has(r.id)||r.refund||privatePurchaseMask(state,r.id)!==null||keep[r.id]===true)continue;
   const category=(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
   if(!category||category==="Dagligvarer"||category==="Ikke forbrug")continue;
   // Never infer that a personal transfer is a purchase merely from its size.
@@ -1336,11 +1336,14 @@ function minor(n){return Math.round(Number(n)*100);}
 function validMoney(n,allowZero=true){return typeof n==="number"&&Number.isFinite(n)&&n>=0&&(allowZero||n>0)&&n<1e9&&Math.abs(n*100-Math.round(n*100))<0.0001;}
 function financeSettings(state){
  const p=state.financeSettings||{};
- return {limits:{...(p.limits||{})},goals:Array.isArray(p.goals)?p.goals:[]};
+ return {limits:{...(p.limits||{})},goals:Array.isArray(p.goals)?p.goals:[],singleExpenseThreshold:validMoney(p.singleExpenseThreshold,false)&&p.singleExpenseThreshold<=100000?p.singleExpenseThreshold:800};
 }
 function saveFinanceSettings(state,input){
  const prev=financeSettings(state);
- if(input.type==="limit"){
+ if(input.type==="singleExpenseThreshold"){
+  if(!validMoney(input.amount,false)||input.amount>100000)throw new SafeError(400,"Angiv en grænse mellem 0,01 og 100.000 kr.");
+  prev.singleExpenseThreshold=input.amount;
+ }else if(input.type==="limit"){
   if(!spendCategories.includes(input.category)||input.category==="Ikke forbrug"||!validMoney(input.amount))throw new SafeError(400,"Ugyldigt forbrugsmål.");
   if(input.amount===0)delete prev.limits[input.category];else prev.limits[input.category]=input.amount;
  }else if(input.type==="goal"){
@@ -1680,35 +1683,47 @@ function comparisonWindows(range,activePeriod,info,today,monthAt,monthIndex,cycl
 }
 
 function spendingInsights(range,activePeriod,info,today,blocks,viewRows,monthAt,monthIndex,cycleDay,coversSpendingRange,minor){
- if(!coversSpendingRange(blocks,range.from,range.to,monthAt,monthIndex,cycleDay))return {reason:"coverage",options:[]};
+ if(!coversSpendingRange(blocks,range.from,range.to,monthAt,monthIndex,cycleDay))return {reason:"coverage",options:[],individual:[]};
  const windows=comparisonWindows(range,activePeriod,info,today,monthAt,monthIndex,cycleDay);
- if(!windows.length)return {reason:"period",options:[]};
+ if(!windows.length)return {reason:"period",options:[],individual:[]};
  function aggregate(w){
-  const categories=new Map();let total=0,hidden=false;
+  const categories=new Map(),merchants=new Map();let total=0,hidden=false;
   for(const r of viewRows){
    if(!countedSpending(r)||r.date<w.from||r.date>w.to||!Number.isFinite(r.amount))continue;
    const n=minor(r.amount);total+=n;
    if(r.privateMask===1||r.privateMask===-1)hidden=true;
    categories.set(r.category,(categories.get(r.category)||0)+n);
+   const id=JSON.stringify([r.category,r.merchantId||r.merchant||"unknown"]),m=merchants.get(id)||{category:r.category,name:r.merchant||"Ukendt",amount:0};
+   m.amount+=n;merchants.set(id,m);
   }
-  return {total,categories,hidden};
+  return {total,categories,merchants,hidden};
  }
  const current=aggregate(range),history=[];
  for(const w of windows){
   if(!coversSpendingRange(blocks,w.from,w.to,monthAt,monthIndex,cycleDay))break;
   history.push({...w,...aggregate(w)});
  }
- const options=[1,3,6,12].filter(n=>history.length>=n).map(n=>{
-  const ps=history.slice(0,n),total=ps.reduce((sum,p)=>sum+p.total,0),base=total/n,hidden=current.hidden||ps.some(p=>p.hidden);
+ const difference=(a,b)=>({current:a/100,baseline:Math.round(b)/100,change:(a-Math.round(b))/100,percent:b>0?100*(a-b)/b:null});
+ function option(ps,key,count){
+  const n=ps.length,base=ps.reduce((sum,p)=>sum+p.total,0)/n,hidden=current.hidden||ps.some(p=>p.hidden);
+  const merchantKeys=hidden?[]:[...new Set([...current.merchants.keys(),...ps.flatMap(p=>[...p.merchants.keys()])])];
+  const byCategory=new Map();
+  for(const id of merchantKeys){
+   const m=current.merchants.get(id)||ps.find(p=>p.merchants.has(id)).merchants.get(id);
+   const a=current.merchants.get(id)?.amount||0,b=ps.reduce((sum,p)=>sum+(p.merchants.get(id)?.amount||0),0)/n;
+   const list=byCategory.get(m.category)||[];list.push({name:m.name,...difference(a,b)});byCategory.set(m.category,list);
+  }
   const categories=hidden?[]:[...new Set([...current.categories.keys(),...ps.flatMap(p=>[...p.categories.keys()])])].map(category=>{
    const a=current.categories.get(category)||0,b=ps.reduce((sum,p)=>sum+(p.categories.get(category)||0),0)/n;
-   return {category,current:a/100,baseline:Math.round(b)/100,change:Math.round(a-b)/100,percent:b>0?100*(a-b)/b:null};
+   return {category,...difference(a,b),merchants:(byCategory.get(category)||[]).sort((a,b)=>Math.abs(b.change)-Math.abs(a.change)||a.name.localeCompare(b.name))};
   }).sort((a,b)=>Math.abs(b.change)-Math.abs(a.change));
-  return {count:n,from:ps.at(-1).from,to:ps[0].to,current:current.total/100,baseline:Math.round(base)/100,change:Math.round(current.total-base)/100,percent:base>0?100*(current.total-base)/base:null,categories,categoriesHidden:hidden};
- });
- return {reason:options.length?null:"coverage",options,mode:activePeriod?.open||(!activePeriod&&range.to!==cycleDay(monthAt(monthIndex(range.from)+1),-1))?"elapsed":"full"};
+  return {key,count,from:ps.at(-1).from,to:ps[0].to,...difference(current.total,base),categories,categoriesHidden:hidden};
+ }
+ const options=[1,3,6,12].filter(n=>history.length>=n).map(n=>option(history.slice(0,n),String(n),n));
+ // Individual periods use precisely the same validated windows as the averages.
+ const individual=history.map(p=>option([p],"period:"+p.from,1));
+ return {reason:options.length?null:"coverage",options,individual,mode:activePeriod?.open||(!activePeriod&&range.to!==cycleDay(monthAt(monthIndex(range.from)+1),-1))?"elapsed":"full"};
 }
-
 function priceChanges(state,info,today){
  const period=info.ready?info.periods.at(-1):{from:monthAt(monthIndex(today)),to:today};
  return (state.agreements||[]).filter(a=>a.active&&a.kind==="expense"&&a.method!=="net").flatMap(a=>{
@@ -2134,7 +2149,7 @@ async function budgetAction(u:string,input:any){
   const original=d.state.spendingEnabled?(await netArchive(u,d.state)).find(x=>x.id===r.fingerprint):null;
   if(!original)throw new SafeError(409,"Den oprindelige postering findes ikke i forbrugshistorikken. Udgiften er bevaret i Budget.");
   // A deliberate move back also overrides the automatic threshold.
-  if(minor(original.amount)>=80000&&d.state.autoSingleExpenseKeep?.[r.fingerprint]!==true){
+  if(d.state.autoSingleExpenseKeep?.[r.fingerprint]!==true){
    d.state.autoSingleExpenseKeep={...(d.state.autoSingleExpenseKeep||{}),[r.fingerprint]:true};
    await budgetSave(u,d);
   }
