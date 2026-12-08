@@ -255,8 +255,13 @@ function ownerReturnTokenFromText(text,hash){
  return found.size===1?[...found][0]:null;
 }
 
+function loanRepaymentClue(r){
+ const t=[r.description,r.bankText,r.name,r.merchant].filter(Boolean).join(" ").normalize("NFKC").toLowerCase();
+ return /(?:^|[^\p{L}])(?:lån(?:et|eafdrag|ebetaling|eydelser?)?|laan(?:et|eafdrag|ebetaling|eydelser?)?|afdrag|låneydelse|lånebetaling|billån|forbrugslån|realkredit|loan|loan repayment|mortgage|amortisation|amortization)(?=$|[^\p{L}])/u.test(t);
+}
+
 function ownerReturnAssumption(state,r,hash,clearPurchase,privatePurchaseMask){
- if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.refund||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||clearPurchase(r)||privatePurchaseMask(state,r.id)!==null)return false;
+ if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.refund||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||clearPurchase(r)||loanRepaymentClue(r)||privatePurchaseMask(state,r.id)!==null)return false;
  const snapshot=state.bankBalances,metadata=state.accountMetadata,accounts=snapshot?.accounts||[],entries=metadata?.entries||[];
  if(!snapshot?.sessionTag||metadata?.tag!==snapshot.sessionTag||!accounts.length||accounts.length!==snapshot.expectedCount||new Set(accounts.map(a=>a.id)).size!==accounts.length||!accounts.some(a=>a.id===r.accountId))return false;
  const byId=new Map(entries.map(a=>[a.id,a]));
@@ -372,6 +377,30 @@ function changeFinancing(state,rows,info,month,today,input){
 // Private accounts stay in the encrypted bank archive. Shared reports are a scoped projection,
 // never a rewrite of the bank ledger. Salary dates may be used solely as a calendar anchor.
 function excludedAccountIds(state){return new Set((state.excludedAccountIds||[]).filter(id=>typeof id==="string"&&/^[0-9a-f]{64}$/.test(id)));}
+function foldOwnerReturns(state,rows,agreements,boundary,financing,manualReceipts,hash,clearPurchase,privatePurchaseMask,netSample,confirmedDestination){
+ // Resolve against the final net-income sources, including renamed derived sources.
+ const normalized=s=>String(s||"").normalize("NFKC").trim().toLowerCase();
+ const named=label=>agreements.filter(a=>a.method==="net"&&a.kind==="income"&&a.active&&normalized(state.netSourceNames?.[a.id]||a.name)===label);
+ const simon=named("simon løn"),josefine=named("josefine su");
+ const claimed=new Set(agreements.flatMap(a=>(a.samples||[]).map(x=>x.key)));
+ const originalExpenseKeys=new Set((state.agreements||[]).filter(a=>a.kind==="expense"||a.kind==="savings").flatMap(a=>(a.samples||[]).map(x=>x.key)));
+ for(let i=0;i<rows.length;i++){
+  const r=rows[i];
+  if(boundary.has(r.id)||financing.has(r.id)||manualReceipts.has(r.id)||claimed.has(r.id)||originalExpenseKeys.has(r.id)||(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||!ownerReturnAssumption(state,r,hash,clearPurchase,privatePurchaseMask))continue;
+  const textToken=ownerReturnTokenFromText(r.description,hash),token=r.ownerReturnDestinationToken||textToken;
+  // Only the owner-confirmed destination is assigned to Josefine.
+  // The earlier fallback is restricted to explicit "Til 0400 ..." text, not structured account data alone.
+  const isJosefine=token===confirmedDestination;
+  const candidates=isJosefine?josefine:textToken&&token===textToken?simon:[];
+  if(candidates.length!==1)continue; // Never create a third source or guess when the person is ambiguous.
+  const a=candidates[0],source=isJosefine?"owner-return-josefine":"owner-return-simon",group="private:"+source;
+  const rr={...r,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,sharedBoundary:true,privateSourceId:source,ownerAssumedReturn:true};
+  a.netGroups=[...new Set([...(a.netGroups||[]),group])];
+  a.samples=[...a.samples,netSample(rr)].sort((x,y)=>x.date.localeCompare(y.date));
+  rows[i]=rr;boundary.add(r.id);claimed.add(r.id);
+ }
+}
+
 function sharedScope(state,archive,ledger){
  const excluded=excludedAccountIds(state);
  if(!excluded.size)return {state,archive,ledger,excludedManualIds:[],excludedCount:0};
@@ -380,16 +409,9 @@ function sharedScope(state,archive,ledger){
  const buckets=new Map();
  for(const r of all){if(!r.accountId||!Number.isFinite(r.amount)||!minor(r.amount))continue;const k=Math.abs(minor(r.amount)),list=buckets.get(k)||[];list.push(r);buckets.set(k,list);}
  const pairCandidates=r=>(buckets.get(Math.abs(minor(r.amount)))||[]).filter(p=>p.id!==r.id&&p.accountId!==r.accountId&&minor(p.amount)===-minor(r.amount)&&Math.abs(Date.parse(p.date)-Date.parse(r.date))<=3*86400000&&!p.externalExact&&!clearPurchase(p)&&(!r.targetAccountId||r.targetAccountId===p.accountId)&&(!p.targetAccountId||p.targetAccountId===r.accountId)&&(r.transfer||p.transfer||r.internalExact||p.internalExact));
- const boundary=new Set(),ownerReturnSource="owner-return-0400",ownerReturnKey="private:"+ownerReturnSource;
- const financingBeforeScope=new Set(Object.keys(state.financing||{}));
+ const boundary=new Set();
  const manualReceipts=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint));
- const ownerReturnAgreementCandidates=(state.agreements||[]).filter(a=>a.method==="net"&&a.kind==="income"&&a.active&&["simon løn","simon lon"].includes(String(state.netSourceNames?.[a.id]||a.name||"").normalize("NFKC").trim().toLowerCase()));
- const ownerReturnAgreement=ownerReturnAgreementCandidates.length===1?ownerReturnAgreementCandidates[0].id:null;
  const scopedRows=all.filter(r=>!excluded.has(r.accountId)).map(r=>{
-  if(!financingBeforeScope.has(r.id)&&!manualReceipts.has(r.id)&&!(state.spendOverrides||{})[r.id]&&!(state.spendRules||{})[r.merchantId]&&ownerReturnAssumption(state,r,hash,clearPurchase,privatePurchaseMask)){
-   boundary.add(r.id);
-   return {...r,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,sharedBoundary:true,privateSourceId:ownerReturnSource,ownerAssumedReturn:true};
-  }
   if(r.externalExact||clearPurchase(r))return r;
   let privateTarget=excluded.has(r.targetAccountId)&&r.internalExact?r.targetAccountId:!r.targetAccountId&&r.transfer&&excluded.has(r.pairedAccountId)?r.pairedAccountId:null;
   if(!privateTarget&&!r.targetAccountId&&(r.transfer||r.possibleInternal||r.internalExact)){
@@ -401,8 +423,7 @@ function sharedScope(state,archive,ledger){
   return {...r,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,sharedBoundary:true,privateSourceId:privateTarget};
  });
  const isPrivateSample=r=>privateKeys.has(r.key)||excluded.has(r.accountId);
- const hasOwnerReturns=scopedRows.some(r=>r.ownerAssumedReturn);
- const source=(state.agreements||[]).map(a=>hasOwnerReturns&&a.id===ownerReturnAgreement?{...a,netGroups:[...new Set([...(a.netGroups||[]),ownerReturnKey])]}:a),scopedFinancing=Object.fromEntries(Object.entries(state.financing||{}).filter(([id])=>!privateKeys.has(id)));
+ const source=(state.agreements||[]),scopedFinancing=Object.fromEntries(Object.entries(state.financing||{}).filter(([id])=>!privateKeys.has(id)));
  for(const a of Object.values(state.sharedFinancingTransfers||{}))if(a&&typeof a.id==="string"&&typeof a.date==="string"&&Number.isFinite(a.amount)&&!privateKeys.has(a.id)&&excluded.has(a.privateAccountId))scopedFinancing[a.id]={id:a.id,date:a.date,amount:a.amount,name:"Finansiering via privatkonto",derived:true};
  const financing=new Set(Object.keys(scopedFinancing));
  const byKey=new Map(scopedRows.map(r=>[r.id,r]));
@@ -427,9 +448,11 @@ function sharedScope(state,archive,ledger){
  }
  const sourceIds=[...excluded].sort();
  for(const [key,rs] of groups){
-  const label=key===ownerReturnKey?"Tilbageført til egen privatkonto":sourceIds.length===1?"Privatkonto – nettoindbetalinger":"Privatkonto "+(sourceIds.indexOf(key.slice(8))+1)+" – nettoindbetalinger";
+  const label=sourceIds.length===1?"Privatkonto – nettoindbetalinger":"Privatkonto "+(sourceIds.indexOf(key.slice(8))+1)+" – nettoindbetalinger";
   agreements.push({id:"shared-net-"+key.slice(8),name:label,kind:"income",method:"net",netGroups:[key],active:true,cadence:1,anchor:monthIndex(rs.at(-1).date),samples:rs.map(netSample),uncertain:[],override:null,transfer:false,derived:true});
  }
+ // Owner-confirmed destination: opaque digest only, never raw account details.
+ foldOwnerReturns(state,scopedRows,agreements,boundary,financing,manualReceipts,hash,clearPurchase,privatePurchaseMask,netSample,"dk:19c2fd9bbd2662385c0424ef504a2b400b7b08c344fce25ae6cc54337bea36f7");
  const excludedManualIds=(ledger.rows||[]).filter(r=>privateKeys.has(r.fingerprint)||boundary.has(r.fingerprint)).map(r=>r.id);
  const omit=new Set(excludedManualIds);
  const scoped={...state,agreements,suggestions:(state.suggestions||[]).map(a=>({...a,samples:(a.samples||[]).filter(r=>!isPrivateSample(r)&&!boundary.has(r.key))})).filter(a=>a.samples.length>0),internalTransferKeys:(state.internalTransferKeys||[]).filter(k=>!boundary.has(k)&&!privateKeys.has(k)),financing:scopedFinancing,scopeSalaryReference:salary&&!agreements.some(a=>a.id===salary.id)?{id:salary.id,kind:"income",name:"Lønningsdag (privat reference)",method:"single",samples:salary.samples.map(r=>({date:r.date,amount:r.amount>0?1:0})),uncertain:salary.uncertain||[]}:null,sharedReporting:true};
@@ -1198,7 +1221,7 @@ function netCandidates(rows,state,query=""){
   if(!netEligible(r)||blocked.has(r.id)||privatePurchaseMask(state,r.id)!==null)continue;
   const key=netGroupKey(r);
   let g=groups.get(key);
-  if(!g){const index=[...excludedAccountIds(state)].sort().indexOf(r.privateSourceId);g={key,name:r.ownerAssumedReturn?"Tilbageført til egen privatkonto":r.privateSourceId?"Privatkonto "+(index+1)+" – netto":r.merchant,account:r.privateSourceId?null:r.account,privateSource:!!r.privateSourceId,income:0,outgoing:0,count:0,examples:[],matched:false};groups.set(key,g); }
+  if(!g){const index=[...excludedAccountIds(state)].sort().indexOf(r.privateSourceId);g={key,name:r.ownerAssumedReturn?(r.privateSourceId==="owner-return-josefine"?"Josefine SU":"Simon Løn"):r.privateSourceId?"Privatkonto "+(index+1)+" – netto":r.merchant,account:r.privateSourceId?null:r.account,privateSource:!!r.privateSourceId,income:0,outgoing:0,count:0,examples:[],matched:false};groups.set(key,g); }
   if(r.amount<0)g.income+=Math.round(-r.amount*100);else g.outgoing+=Math.round(r.amount*100);
   g.count++;if(q&&(g.name+" "+r.merchant+" "+r.description).toLocaleLowerCase("da-DK").includes(q))g.matched=true;
   g.examples.push({date:r.date,amount:-r.amount,text:r.description||r.merchant});
