@@ -2184,6 +2184,58 @@ function excludeSharedAccount(state,bank,input,excludedAccountIds,chooseSavingsA
  delete state.cashBaseline;delete state.closedCash;
 }
 
+// Read-only private salary report. No raw private transaction text leaves this endpoint.
+function privateSalaryText(text){return /(?:^| )(?:løn(?:overførsel|udbetaling|indbetaling|regulering|korrektion|tillæg)?|salary|payroll|ferietillæg|feriepenge|feriegodtgørelse|feriebetaling|lønb[oø]nus|bonusudbetaling|provision)(?: |$)/u.test(budgetText(text));}
+function privateSalaryAccount(state){
+ const excluded=excludedAccountIds(state),ids=new Set(),label=x=>String(x||"").normalize("NFKC").trim().toLocaleLowerCase("da-DK");
+ function addKey(key){if(typeof key!=="string")return;const id=key.replace(/^(?:shared-net-|private:)/,"");if(excluded.has(id))ids.add(id);}
+ for(const [id,name] of Object.entries(state.netSourceNames||{}))if(label(name)==="simon løn")addKey(id);
+ for(const a of state.agreements||[])if(label(state.netSourceNames?.[a.id]||a.name)==="simon løn"){
+  addKey(a.id);for(const key of a.netGroups||[])addKey(key);
+ }
+ if(ids.size===1)return [...ids][0];
+ if(ids.size>1)return null;
+ // Only a uniquely identified payroll reference can substitute for the named private source.
+ const a=(state.agreements||[]).find(a=>a.id===state.cycle?.salaryId&&a.kind==="income"&&a.method!=="net"&&privateSalaryText(a.name));
+ if(a){const matches=new Set((a.samples||[]).filter(r=>excluded.has(r.accountId)&&r.amount>0).map(r=>r.accountId));if(matches.size===1)return [...matches][0];}
+ return null;
+}
+function privateSalaryReport(state,rows,account,today){
+ const approved=new Set();
+ for(const a of state.agreements||[]){
+  if(a.kind!=="income"||a.method==="net"||!privateSalaryText(a.name)&&a.id!==state.cycle?.salaryId)continue;
+  for(const sample of a.samples||[])if(sample.accountId===account&&sample.amount>0&&typeof sample.key==="string")approved.add(sample.key);
+ }
+ const unique=new Map();
+ for(const r of rows){
+  if(r.accountId!==account||typeof r.id!=="string"||!Number.isFinite(r.amount)||r.amount>=0||typeof r.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||r.date>today||r.transfer||r.possibleInternal||r.internalExact||r.refund)continue;
+  const text=budgetText((r.description||"")+" "+(r.merchant||""));
+  // Avoid ordinary refunds, transfers and loans even if a description mentions salary.
+  if(/\b(?:refusion|refund|tilbagebetaling|retur|lån|overførsel fra egen konto)\b/u.test(text))continue;
+  if(!approved.has(r.id)&&!privateSalaryText(text))continue;
+  const amount=minor(-r.amount);if(!Number.isSafeInteger(amount)||amount<=0)continue;
+  unique.set(r.id,{date:r.date,amount});
+ }
+ const payments=[...unique.values()].sort((a,b)=>b.date.localeCompare(a.date)||b.amount-a.amount);
+ const monthly=new Map();
+ for(const p of payments){const month=p.date.slice(0,7);monthly.set(month,(monthly.get(month)||0)+p.amount);}
+ return {payments,months:[...monthly].map(([month,amount])=>({month,amount})),total:payments.reduce((sum,p)=>sum+p.amount,0)};
+}
+async function privateSalaryAction(u:string,input:any){
+ const password=typeof input.password==="string"&&input.password.length<=72?input.password:null;
+ const result=await rpc("l2c_private_salary_verify",{p_password:password});
+ if(result==="locked")throw new SafeError(429,"For mange forsøg. Prøv igen om 15 minutter.");
+ if(result==="unconfigured")throw new SafeError(503,"Privat lønvisning mangler opsætning.");
+ if(result!=="ok")throw new SafeError(403,"Forkert adgangskode.");
+ const d=await budgetRead(u),account=privateSalaryAccount(d.state),today=budgetToday();
+ if(!account)throw new SafeError(409,"Din private lønkonto kunne ikke identificeres entydigt. Kontrollér navnet Simon Løn og kontoafgrænsningen.");
+ if(!d.state.spendingEnabled)throw new SafeError(409,"Synkronisér bankhistorikken, før privat løn kan vises.");
+ const rows=await netArchive(u,d.state);
+ const own=rows.filter(r=>r.accountId===account&&typeof r.date==="string");
+ const dates=own.map(r=>r.date).sort();
+ return {...privateSalaryReport(d.state,own,account,today),from:dates[0]||null,to:dates.at(-1)||null,asOf:d.state.lastSync||null};
+}
+
 async function budgetAction(u:string,input:any){
  const action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(action==="budget_unmove"){
@@ -2339,6 +2391,7 @@ Deno.serve(async(req:Request)=>{
  try{
   checkConfig();const u=await owner(req);
   const input=await req.json();const action=input?.action;
+  if(action==="private_salary")return json(await privateSalaryAction(u,input));
   if(action==="card_check")return json(await detailedCardCheck(u,input));
    if(action==="status"){const status=await rpc("l2c_bank_status",{p_owner:u});const tag=await balanceSessionTag(u,!!status.connected);return json({...status,balancesEnabled:!!tag?.allowed});}
   if(typeof action==="string"&&action.startsWith("budget_"))return json(await budgetAction(u,input));
