@@ -42,7 +42,7 @@ html[data-theme=dark] body{min-height:100vh;background:radial-gradient(ellipse a
 #planning .plan-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}#planning .plan-entry{padding:10px 0;border-bottom:1px solid var(--line)}#planning .plan-note{margin-top:8px;color:var(--muted);font-size:13px}#planning .plan-form [hidden]{display:none}
 @media(max-width:650px){#planning .plan-grid{grid-template-columns:1fr}#planning .plan-form{grid-template-columns:1fr}.nav{overflow-x:auto}.nav button{white-space:nowrap;flex-shrink:0}}
 </style></head><body>
-<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">3.0.0</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
+<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">3.0.1</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
 <main class="wrap"><section id="auth" class="card auth" hidden><div class="logo" aria-hidden="true">=</div><h1>Log ind</h1><form id="loginForm"><label>E-mail<input name="email" type="email" autocomplete="email" required></label><label>Adgangskode<input name="password" type="password" autocomplete="current-password" required minlength="6"></label><div class="actions"><button class="primary" type="submit">Log ind</button><button type="button" id="signup">Opret konto</button></div></form><button id="forgot" class="ghost" style="margin-top:14px">Glemt adgangskode?</button><p id="authStatus" class="status" role="status"></p></section>
 <section id="recovery" class="card auth" hidden><h1>Ny adgangskode</h1><form id="recoveryForm"><label>Ny adgangskode<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary" type="submit">Gem adgangskode</button></form><p id="recoveryStatus" class="status" role="status"></p></section><section id="loading" class="card settings"><p>Åbner Learn2Count…</p></section>
 <section id="app" hidden><nav class="nav" aria-label="Sider"><button data-page="budget" class="active">Budget</button><button data-page="spending">Forbrug</button><button data-page="history">Historik</button><button data-page="planning">Planlægning</button><button data-page="settings">Indstillinger</button></nav>
@@ -260,7 +260,7 @@ function planCalculate(b,p){
  const active={month:b.current,opening:b.balance,income:b.pending?.income??null,expense:b.pending?.expense??null,savings:b.pending?.savings??null,spending:remaining,target:currentSpending,closing:ready?b.balance+b.pending.income-b.pending.expense-b.pending.savings-remaining:null,active:true,items:[]};
  let balance=active.closing;
  const future=b.future.map(f=>{
-  const items=f.items.map(a=>{const e=planLatest(entries.filter(e=>e.kind==="override"&&e.target===a.id),f.month);return {...a,amount:e?.amount??a.amount,changed:!!e};});
+  const items=f.items.map(a=>{const e=a.hidden||a.id.startsWith("hidden:")?null:planLatest(entries.filter(e=>e.kind==="override"&&e.target===a.id),f.month);return {...a,amount:e?.amount??a.amount,changed:!!e};});
   const additions=entries.filter(e=>["income","expense","savings"].includes(e.kind)&&planApplies(e,f.month)).map(e=>({...e,planned:true}));
   items.push(...additions);
   const t={income:0,expense:0,savings:0};for(const a of items)if(Object.hasOwn(t,a.kind))t[a.kind]+=a.amount;
@@ -270,7 +270,7 @@ function planCalculate(b,p){
  return [active,...future];
 }
 function planOptions(items,selected){return items.map(([v,n])=>'<option value="'+safe(v)+'"'+(v===selected?" selected":"")+'>'+safe(n)+'</option>').join("");}
-function planTargets(){const map=new Map();for(const f of planData?.basis?.future||[])for(const a of f.items)if(!map.has(a.id))map.set(a.id,a);return [...map.values()];}
+function planTargets(){const map=new Map();for(const f of planData?.basis?.future||[])for(const a of f.items)if(!a.hidden&&!a.id.startsWith("hidden:")&&!map.has(a.id))map.set(a.id,a);return [...map.values()];}
 function planEntryLabel(e){return ({income:"Ekstra indtægt",expense:"Ekstra udgift",savings:"Ekstra opsparing",spending:"Forbrugsbudget",override:"Ændring af betalingsaftale"})[e.kind]||e.kind;}
 function planChart(rows){
  const max=Math.max(1,...rows.map(r=>Math.abs(r.closing??0)));
@@ -284,7 +284,7 @@ function planDetail(row,b){
  if(row.active)h+='<p class="plan-note">Bogført forbrug til dato: '+planMoney(b.spent)+'. Kun endnu ikke bogførte faste poster og resterende forbrugsbudget fratrækkes saldoen.</p>';
  else for(const [kind,label] of [["income","Indtægter"],["expense","Udgifter"],["savings","Opsparing"]]){
   const list=row.items.filter(a=>a.kind===kind);if(!list.length)continue;
-  h+='<details class="agreement-detail"><summary class="panel-summary">'+label+' ('+list.length+')</summary>'+list.map(a=>line(a.name+(a.planned?" · Planlagt":a.changed?" · Ændret":""),a.amount,kind==="expense"?"negative":kind==="savings"?"saving":"positive")).join("")+'</details>';
+  h+='<details class="agreement-detail"><summary class="panel-summary">'+label+' ('+list.length+')</summary>'+list.map(a=>a.hidden||a.id.startsWith("hidden:")?'<div class="evidence-row"><span>Øvrige eller private budgetposter</span><strong>••• kr.</strong></div>':line(a.name+(a.planned?" · Planlagt":a.changed?" · Ændret":""),a.amount,kind==="expense"?"negative":kind==="savings"?"saving":"positive")).join("")+'</details>';
  }
  return h+'</div>';
 }
