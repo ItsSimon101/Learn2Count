@@ -33,16 +33,16 @@ html[data-theme=dark] body{min-height:100vh;background:radial-gradient(ellipse a
 
 #planning .plan-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
 #planning .plan-kpi{padding:16px;min-width:0}#planning .plan-kpi strong{display:block;font-size:clamp(18px,2.4vw,27px);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
-#planning .plan-row{display:grid;grid-template-columns:1.15fr repeat(6,minmax(0,1fr));align-items:center;gap:8px;padding:12px 4px;border-bottom:1px solid var(--line);width:100%;text-align:right;background:transparent;border-radius:0}
+#planning .plan-row{display:grid;grid-template-columns:1.15fr repeat(8,minmax(0,1fr));align-items:center;gap:8px;padding:12px 4px;border-bottom:1px solid var(--line);width:100%;text-align:right;background:transparent;border-radius:0}
 #planning .plan-row span:first-child{text-align:left}#planning .plan-row strong{font-variant-numeric:tabular-nums}#planning button.plan-row{border:0;border-bottom:1px solid var(--line)}#planning button.plan-row[aria-pressed=true] span:first-child{color:var(--accent);font-weight:750}
-#planning .plan-scroll{overflow:auto}#planning .plan-table{min-width:760px}#planning .plan-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#planning .plan-form label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+#planning .plan-scroll{overflow:auto}#planning .plan-table{min-width:980px}#planning .plan-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#planning .plan-form label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
 #planning .plan-chart{display:flex;align-items:stretch;gap:6px;min-width:600px;height:176px;padding:8px 0 24px}#planning .plan-bar-cell{flex:1;min-width:0;position:relative;background:transparent;border:0;padding:0}
 #planning .plan-bar{position:absolute;left:22%;right:22%;border-radius:4px;background:var(--accent);min-height:1px}#planning .plan-bar.minus{background:var(--red)}#planning .plan-bar-label{position:absolute;top:100%;left:0;right:0;font-size:11px;color:var(--muted);padding-top:5px}
 #planning .plan-zero{position:absolute;top:50%;height:1px;background:var(--line);left:0;right:0}#planning .plan-bar-cell[aria-pressed=true] .plan-bar-label{color:var(--accent);font-weight:750}
 #planning .plan-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}#planning .plan-entry{padding:10px 0;border-bottom:1px solid var(--line)}#planning .plan-note{margin-top:8px;color:var(--muted);font-size:13px}#planning .plan-form [hidden]{display:none}
 @media(max-width:650px){#planning .plan-grid{grid-template-columns:1fr}#planning .plan-form{grid-template-columns:1fr}.nav{overflow-x:auto}.nav button{white-space:nowrap;flex-shrink:0}}
-</style></head><body>
-<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">3.0.1</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
+#planning .plan-progress{height:8px;background:var(--line);border-radius:8px;overflow:hidden;margin:6px 0}#planning .plan-progress i{height:100%;display:block;background:var(--accent);border-radius:8px}#planning .plan-insights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}#planning .plan-insights>div{padding:12px;border:1px solid var(--line);border-radius:10px}#planning .plan-insights strong{display:block;font-size:20px}#planning .plan-svg{min-width:580px;width:100%;height:auto;display:block}#planning .goal-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#planning .goal-controls input{width:auto}#planning .goal-controls button{padding:4px 8px}#planning .plan-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}@media(max-width:650px){#planning .plan-insights{grid-template-columns:1fr}}</style></head><body>
+<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">3.1.0</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
 <main class="wrap"><section id="auth" class="card auth" hidden><div class="logo" aria-hidden="true">=</div><h1>Log ind</h1><form id="loginForm"><label>E-mail<input name="email" type="email" autocomplete="email" required></label><label>Adgangskode<input name="password" type="password" autocomplete="current-password" required minlength="6"></label><div class="actions"><button class="primary" type="submit">Log ind</button><button type="button" id="signup">Opret konto</button></div></form><button id="forgot" class="ghost" style="margin-top:14px">Glemt adgangskode?</button><p id="authStatus" class="status" role="status"></p></section>
 <section id="recovery" class="card auth" hidden><h1>Ny adgangskode</h1><form id="recoveryForm"><label>Ny adgangskode<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary" type="submit">Gem adgangskode</button></form><p id="recoveryStatus" class="status" role="status"></p></section><section id="loading" class="card settings"><p>Åbner Learn2Count…</p></section>
 <section id="app" hidden><nav class="nav" aria-label="Sider"><button data-page="budget" class="active">Budget</button><button data-page="spending">Forbrug</button><button data-page="history">Historik</button><button data-page="planning">Planlægning</button><button data-page="settings">Indstillinger</button></nav>
@@ -257,17 +257,54 @@ function planCalculate(b,p){
  const entries=p.entries||[],spending=m=>planLatest(entries.filter(e=>e.kind==="spending"),m)?.amount??p.spending??b.suggestedSpending??null;
  const currentSpending=spending(b.current),remaining=currentSpending===null||!Number.isSafeInteger(b.spent)?null:Math.max(0,currentSpending-b.spent);
  const ready=Number.isSafeInteger(b.balance)&&remaining!==null&&b.pending&&["income","expense","savings"].every(k=>Number.isSafeInteger(b.pending[k]));
- const active={month:b.current,opening:b.balance,income:b.pending?.income??null,expense:b.pending?.expense??null,savings:b.pending?.savings??null,spending:remaining,target:currentSpending,closing:ready?b.balance+b.pending.income-b.pending.expense-b.pending.savings-remaining:null,active:true,items:[]};
- let balance=active.closing;
+ const active={month:b.current,income:b.pending?.income??null,expense:b.pending?.expense??null,savings:b.pending?.savings??null,spending:remaining,target:currentSpending,active:true,items:[]};
  const future=b.future.map(f=>{
   const items=f.items.map(a=>{const e=a.hidden||a.id.startsWith("hidden:")?null:planLatest(entries.filter(e=>e.kind==="override"&&e.target===a.id),f.month);return {...a,amount:e?.amount??a.amount,changed:!!e};});
-  const additions=entries.filter(e=>["income","expense","savings"].includes(e.kind)&&planApplies(e,f.month)).map(e=>({...e,planned:true}));
-  items.push(...additions);
+  items.push(...entries.filter(e=>["income","expense","savings"].includes(e.kind)&&planApplies(e,f.month)).map(e=>({...e,planned:true})));
   const t={income:0,expense:0,savings:0};for(const a of items)if(Object.hasOwn(t,a.kind))t[a.kind]+=a.amount;
-  const target=spending(f.month),opening=balance,closing=opening===null||target===null?null:opening+t.income-t.expense-t.savings-target;
-  balance=closing;return {month:f.month,opening,...t,spending:target,closing,items,active:false};
+  const target=spending(f.month);return {month:f.month,...t,spending:target,target,items,active:false};
  });
- return [active,...future];
+ const rows=[active,...future],buffer=p.buffer??300000,strategy=p.strategy??"dynamic";
+ const flow=rows.map(r=>[r.income,r.expense,r.savings,r.spending].every(Number.isSafeInteger)?r.income-r.expense-r.savings-r.spending:null);
+ // Backward pass: cash required at each close to preserve the buffer through all later net outflows.
+ const reserve=Array(rows.length).fill(null);let needed=buffer;
+ for(let i=rows.length-1;i>=0;i--){reserve[i]=needed;needed=needed===null||flow[i]===null?null:Math.max(buffer,needed-flow[i]);}
+ const order=p.goalOrder||[],rank=id=>{const i=order.indexOf(id);return i<0?1000:i;};
+ const goals=(b.goals||[]).map(g=>({...g,date:p.goalDates?.[g.id]||null})).sort((a,b)=>rank(a.id)-rank(b.id)||(a.date||"9999").localeCompare(b.date||"9999"));
+ let savingsBalance=Number.isSafeInteger(b.savingsBalance)?b.savingsBalance:null;
+ let initialPool=savingsBalance===null?0:Math.max(0,savingsBalance);
+ for(const g of goals){g.balance=Math.min(Math.max(0,g.saved),Math.max(0,g.target),initialPool);initialPool-=g.balance;g.initial=g.balance;g.reached=g.balance>=g.target?b.current:null;g.byDeadline=g.date&&g.date<b.current?g.balance:null;}
+ const allocationMismatch=goals.some(g=>g.initial!==Math.min(g.saved,g.target));
+ function allocate(amount,month){
+  let left=Math.max(0,amount);for(const g of goals){const n=Math.min(left,Math.max(0,g.target-g.balance));g.balance+=n;left-=n;if(g.reached===null&&g.balance>=g.target)g.reached=month;}
+ }
+ let balance=ready?b.balance:null;
+ for(let i=0;i<rows.length;i++){
+  const r=rows[i];r.opening=i===0?b.balance:balance;
+  r.beforeAuto=balance===null||flow[i]===null?null:balance+flow[i];
+  r.reserve=reserve[i];r.capacity=r.beforeAuto===null||reserve[i]===null?null:Math.max(0,r.beforeAuto-reserve[i]);
+  r.savingsOpening=savingsBalance;
+  // A negative existing savings balance is filled before new goal allocations.
+  if(r.beforeAuto===null||savingsBalance===null){savingsBalance=null;}
+  else{const alloc=Math.max(0,r.savings-Math.max(0,-savingsBalance));savingsBalance+=r.savings;allocate(alloc,r.month);}
+  let wanted=0;
+  if(strategy==="dynamic")wanted=r.capacity??0;
+  if(strategy==="fixed")wanted=p.fixed??0;
+  if(strategy==="goals")wanted=goals.reduce((sum,g)=>{const rest=Math.max(0,g.target-g.balance);const periods=g.date?Math.max(1,(+g.date.slice(0,4)- +r.month.slice(0,4))*12+ +g.date.slice(5,7)- +r.month.slice(5,7)+1):Math.max(1,rows.length-i);return sum+Math.ceil(rest/periods);},0);
+  r.requested=wanted;r.auto=r.capacity===null?null:Math.min(r.capacity,wanted);
+  // Never claim an automatic transfer if the cash basis or later reserve is unknown.
+  r.closing=r.beforeAuto===null?null:r.beforeAuto-(r.auto??0);
+  r.extra=r.closing===null||reserve[i]===null?null:Math.max(0,r.closing-reserve[i]);
+  r.shortfall=r.closing===null?null:Math.max(0,buffer-r.closing);
+  if(savingsBalance!==null&&r.auto!==null){const alloc=Math.max(0,r.auto-Math.max(0,-savingsBalance));savingsBalance+=r.auto;allocate(alloc,r.month);}else savingsBalance=null;
+  r.savingsClosing=savingsBalance;
+  r.goalBalances=savingsBalance===null?null:goals.map(g=>({id:g.id,balance:g.balance}));
+  for(const g of goals)if(g.date===r.month)g.byDeadline=savingsBalance===null?null:g.balance;
+  balance=r.closing;
+ }
+ const current=rows[0];current.safeSpendNow=Number.isSafeInteger(b.balance)&&Number.isSafeInteger(current.expense)&&Number.isSafeInteger(current.savings)&&reserve[0]!==null?Math.max(0,b.balance-current.expense-current.savings-reserve[0]):null;
+ current.safeSpendProjected=current.beforeAuto===null||reserve[0]===null?null:Math.max(0,b.balance+current.income-current.expense-current.savings-reserve[0]);
+ return Object.assign(rows,{goals:goals.map(g=>({...g,balance:savingsBalance===null?null:g.balance})),allocationMismatch,buffer,strategy});
 }
 function planOptions(items,selected){return items.map(([v,n])=>'<option value="'+safe(v)+'"'+(v===selected?" selected":"")+'>'+safe(n)+'</option>').join("");}
 function planTargets(){const map=new Map();for(const f of planData?.basis?.future||[])for(const a of f.items)if(!a.hidden&&!a.id.startsWith("hidden:")&&!map.has(a.id))map.set(a.id,a);return [...map.values()];}
@@ -280,7 +317,7 @@ function planDetail(row,b){
  if(!row)return "";
  let h='<div class="card budget-pad"><div class="sectionhead"><div><h2>'+safe(titleMonth(row.month))+'</h2><p class="muted">'+(row.active?"Resterende periode fra senest bogførte saldo":"Forventet budget")+'</p></div><strong class="'+planSigned(row.closing)+'">'+planMoney(row.closing)+'</strong></div>';
  const line=(label,n,kind="")=>'<div class="evidence-row"><span>'+safe(label)+'</span><strong class="'+kind+'">'+planMoney(n)+'</strong></div>';
- h+=line(row.active?"Faktisk disponibel saldo":"Forventet startsaldo",row.opening)+line(row.active?"Resterende indtægter":"Indtægter",row.income,"positive")+line(row.active?"Resterende faste udgifter":"Udgifter",row.expense,"negative")+line(row.active?"Resterende opsparing":"Opsparing",row.savings,"saving")+line(row.active?"Forbrug tilbage i planen":"Forbrug",row.spending,"negative")+line("Forventet slutsaldo",row.closing,planSigned(row.closing));
+ h+=line(row.active?"Faktisk disponibel saldo":"Forventet startsaldo",row.opening)+line(row.active?"Resterende indtægter":"Indtægter",row.income,"positive")+line(row.active?"Resterende faste udgifter":"Udgifter",row.expense,"negative")+line(row.active?"Resterende opsparing":"Opsparing",row.savings,"saving")+line(row.active?"Forbrug tilbage i planen":"Forbrug",row.spending,"negative")+line("Ekstra automatisk opsparing",row.auto,"saving")+line("Nødvendig reserve til kommende perioder",row.reserve)+line("Forventet slutsaldo",row.closing,planSigned(row.closing))+line("Frit ud over reserve",row.extra)+line("Opsparing i alt",row.savingsClosing,"saving");
  if(row.active)h+='<p class="plan-note">Bogført forbrug til dato: '+planMoney(b.spent)+'. Kun endnu ikke bogførte faste poster og resterende forbrugsbudget fratrækkes saldoen.</p>';
  else for(const [kind,label] of [["income","Indtægter"],["expense","Udgifter"],["savings","Opsparing"]]){
   const list=row.items.filter(a=>a.kind===kind);if(!list.length)continue;
@@ -288,6 +325,37 @@ function planDetail(row,b){
  }
  return h+'</div>';
 }
+function planSavingsChart(rows){
+ const data=rows.map(r=>[r.savingsClosing,r.closing]).flat().filter(Number.isSafeInteger);
+ if(!data.length)return '<p class="muted">Afventer sikkert prognosegrundlag.</p>';
+ const min=Math.min(0,...data),max=Math.max(1,...data),span=max-min||1,x=i=>56+i*680/Math.max(1,rows.length-1),y=n=>20+(max-n)*145/span;
+ const series=(key,color)=>{let path="",started=false;for(let i=0;i<rows.length;i++){const n=rows[i][key];if(!Number.isSafeInteger(n)){started=false;continue;}path+=(started?" L":" M")+x(i).toFixed(2)+" "+y(n).toFixed(2);started=true;}return '<path d="'+path+'" stroke="'+color+'" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';};
+ const grid=[0,1,2,3].map(i=>{const n=Math.round(min+span*i/3);return '<line x1="56" x2="736" y1="'+y(n)+'" y2="'+y(n)+'" stroke="var(--line)"/><text x="50" y="'+(y(n)+4)+'" text-anchor="end" fill="var(--muted)" font-size="10">'+safe(new Intl.NumberFormat("da-DK",{notation:"compact",maximumFractionDigits:1}).format(n/100))+'</text>';}).join("");
+ return '<div class="plan-scroll"><svg class="plan-svg" viewBox="0 0 760 194" role="img" aria-label="Forventet opsparing og disponibel saldo">'+grid+series("savingsClosing","var(--accent)")+series("closing","#7e9be8")+rows.map((r,i)=>'<text x="'+x(i)+'" y="185" text-anchor="middle" fill="var(--muted)" font-size="11">'+safe(titleMonth(r.month).split(" ")[0].slice(0,3))+'</text>').join("")+'</svg></div><div class="plan-legend"><span style="color:var(--accent)">● Opsparing i alt</span><span style="color:#7e9be8">● Disponibel saldo</span></div>';
+}
+function planAdvice(rows,b,p,disabled){
+ const a=rows[0],last=rows.at(-1),firstRisk=rows.find(r=>r.shortfall>0),unknown=rows.some(r=>r.closing===null||r.reserve===null);
+ const metric=(label,n,desc="")=>'<div><small>'+label+'</small><strong class="'+planSigned(n)+'">'+planMoney(n)+'</strong>'+(desc?'<small>'+desc+'</small>':"")+'</div>';
+ let h='<div class="card budget-pad"><div class="sectionhead"><h2>Hvad har vi råd til?</h2><span class="muted">Automatisk beregnet</span></div><div class="plan-insights">'+metric("Sikkert forbrug fra saldo nu",a.safeSpendNow,"Efter resterende faste poster og reserver; uden kommende indbetalinger")+metric("Muligt forbrug i resten af perioden",a.safeSpendProjected,"Med forventede indbetalinger; før frivillig ekstra opsparing")+metric("Planlagt forbrug tilbage",a.spending)+metric("Foreslået ekstra opsparing",a.auto,"Ud over de faste opsparingsposter")+'</div>';
+ if(firstRisk)h+='<p class="negative">Buffer mangler '+planMoney(firstRisk.shortfall)+' i '+safe(titleMonth(firstRisk.month))+'. Reducér forbrug eller flyt en udgift.</p>';
+ else if(!unknown)h+='<p class="positive">Den valgte buffer kan holdes gennem alle 12 kommende perioder i prognosen.</p>';
+ if(unknown)h+='<p class="muted">Der mangler grundlag for en fuld prognose. Ingen sikker opsparing foreslås, hvis kommende likviditet er ukendt.</p>';
+ if(a.safeSpendProjected!==null&&a.spending!==null&&a.spending>a.safeSpendProjected)h+='<p class="negative">Forbruget skal ned med '+planMoney(a.spending-a.safeSpendProjected)+' for at beskytte bufferen og kommende udgifter.</p>';
+ h+='<form id="planPurchaseForm" class="plan-actions"><label for="planPurchase">Hvornår har vi råd til et køb?</label><input id="planPurchase" style="max-width:180px" inputmode="decimal" placeholder="Beløb i kr." required'+disabled+'><button type="submit"'+disabled+'>Beregn</button></form><p id="planPurchaseResult" class="plan-note">Beregner første mulige periodeslutning uden at gå under bufferen; frivillig opsparing kan omprioriteres.</p></div>';
+ h+='<div class="card budget-pad"><div class="sectionhead"><h2>Opsparingsstrategi</h2><span class="muted">Ingen automatiske bankoverførsler</span></div><form id="planStrategyForm" class="plan-form"><label>Strategi<select id="planStrategy">'+planOptions([["dynamic","Dynamisk – spar alt sikkert overskud"],["fixed","Fast ekstra beløb"],["goals","Målbaseret"],["off","Kun eksisterende faste poster"]],p.strategy||"dynamic")+'</select></label><label>Minimumssaldo i kr.<input id="planBuffer" inputmode="decimal" value="'+safe(planValue(rows.buffer))+'" required></label><label id="planFixedLabel" '+(p.strategy==="fixed"?"":"hidden")+'>Ekstra opsparing pr. periode<input id="planFixed" inputmode="decimal" value="'+safe(planValue(p.fixed??0))+'"></label><div class="plan-actions"><button type="submit" class="primary"'+disabled+'>Anvend strategi</button></div></form><p class="plan-note">Opsparing trækkes kun fra det beløb, der kan undværes efter forbrug, faste poster og kendte fremtidige underskud. Bufferen er et mål ved periodeslutning, ikke en daglig garanti.</p></div>';
+ h+='<div class="card budget-pad"><div class="sectionhead"><h2>Sådan vokser opsparingen</h2><span class="muted">Prognose</span></div><div class="plan-insights">'+metric("Opsparing nu",b.savingsBalance)+metric("Opsparing om 12 perioder",last.savingsClosing)+metric("Ny opsparing i prognosen",Number.isSafeInteger(last.savingsClosing)&&Number.isSafeInteger(b.savingsBalance)?last.savingsClosing-b.savingsBalance:null)+metric("Disponibel saldo til sidst",last.closing)+'</div>'+planSavingsChart(rows)+'</div>';
+ return h;
+}
+function planGoalsHtml(rows,p,disabled){
+ const gs=rows.goals||[];let h='<div class="card budget-pad"><div class="sectionhead"><h2>Opsparingsmål</h2><button data-plan-goals-settings'+disabled+'>Administrér mål</button></div><p class="plan-note">Eksisterende mål fra Indstillinger. Nye opsparingsbidrag fordeles efter prioritet fra toppen. Angiv en deadline for målbaseret opsparing.</p>';
+ if(rows.allocationMismatch)h+='<p class="negative">De registrerede målbeløb overstiger den faktiske opsparing eller målets størrelse. Fordelingen er begrænset til de faktiske penge.</p>';
+ for(let i=0;i<gs.length;i++){const g=gs[i],pct=g.balance===null?0:Math.min(100,Math.round(100*g.balance/Math.max(1,g.target))),deadline=g.date;
+ h+='<div class="plan-entry"><div class="line"><div><strong>'+safe(g.name)+'</strong><p class="muted">Nu: '+planMoney(g.initial)+' / '+planMoney(g.target)+'</p></div><strong>'+planMoney(g.balance)+' / '+planMoney(g.target)+'</strong></div><div class="plan-progress"><i style="width:'+pct+'%"></i></div><div class="goal-controls"><small>Deadline</small><input type="month" data-plan-goal-date="'+safe(g.id)+'" value="'+safe(deadline?.slice(0,7)||"")+'"'+disabled+'><button data-plan-goal-up="'+safe(g.id)+'"'+(i===0||disabled?" disabled":"")+' aria-label="Højere prioritet">↑</button><button data-plan-goal-down="'+safe(g.id)+'"'+(i===gs.length-1||disabled?" disabled":"")+' aria-label="Lavere prioritet">↓</button><small>'+(g.balance===null?"Afventer grundlag":g.reached?"Forventet opfyldt "+safe(titleMonth(g.reached)):"Ikke nået i prognosen")+'</small></div>'+(deadline&&g.byDeadline!==null&&g.byDeadline<g.target?'<p class="negative">Mangler '+planMoney(g.target-g.byDeadline)+' ved deadline.</p>':"")+'</div>';
+ }
+ if(!gs.length)h+='<p class="muted">Ingen mål endnu. Opret fx ferie, bil eller bolig under Indstillinger.</p>';
+ return h+'</div>';
+}
+
 function renderPlanning(){
  const el=$("planContent");$("planRefresh").disabled=planBusy;
  if(!planData||!planDraft){el.innerHTML='<div class="card budget-pad"><p class="muted">'+(planBusy?"Henter prognosegrundlag…":"Hent grundlaget for at planlægge.")+'</p></div>';return;}
@@ -298,11 +366,11 @@ function renderPlanning(){
  if(edit&&!monthOptions.some(([m])=>m===edit.month))monthOptions.unshift([edit.month,titleMonth(edit.month)]);
  const targets=planTargets().map(a=>[a.id,a.name+" · "+planMoney(a.amount)]);
  const kpi=(l,n)=>'<div class="card plan-kpi"><small>'+l+'</small><strong class="'+planSigned(n)+'">'+planMoney(n)+'</strong></div>';
- let h='<div class="plan-grid">'+kpi("Faktisk saldo nu",b.balance)+kpi("Forventet saldo ved næste periode",active.closing)+kpi("Forventet saldo om 12 perioder",last.closing)+'</div>';
+ let h=planAdvice(rows,b,p,disabled)+planGoalsHtml(rows,p,disabled);
  if(!Number.isSafeInteger(b.balance)||!b.pending||b.spent===null)h+='<div class="card budget-pad"><strong>Prognosens startsaldo er ikke fuldt afstemt</strong><p class="muted">Synkronisér Budget, så saldo, resterende aftaler og bogført forbrug dækker samme periode. Fremtidige poster kan stadig planlægges.</p></div>';
  if(b.missingNet)h+='<p class="plan-note">'+b.missingNet+' løbende indtægtskilde(r) mangler en afsluttet periode og er derfor ikke automatisk fremskrevet. Tilføj forventet beløb manuelt.</p>';
  h+='<div class="card budget-pad"><div class="sectionhead"><h2>Forbrugsbudget pr. periode</h2><span class="muted">'+(b.suggestedCount?"Forslag fra "+b.suggestedCount+" afsluttede perioder":"Ingen sikker historik")+'</span></div><form id="planSpendingForm" class="plan-actions"><label for="planSpending">Standardbeløb</label><input id="planSpending" style="max-width:180px" inputmode="decimal" placeholder="'+safe(planValue(b.suggestedSpending))+'" value="'+safe(planValue(p.spending))+'"'+disabled+'><button type="submit"'+disabled+'>Anvend</button><button type="button" data-plan-default'+disabled+'>Brug historik</button></form><p class="plan-note">Gældende: '+planMoney(p.spending??b.suggestedSpending)+' pr. periode. Du kan vælge et andet beløb for en bestemt måned nedenfor.</p></div>';
- h+='<div class="card budget-pad"><div class="sectionhead"><h2>Økonomisk udvikling</h2><span class="muted">Prognose · '+(b.cycleMode==="salary"?"Lønperioder":"Kalendermåneder")+'</span></div>'+planChart(rows)+'<div class="plan-scroll"><div class="plan-table"><div class="plan-row muted"><span>Periode</span><span>Startsaldo</span><span>Indtægt</span><span>Udgifter</span><span>Opsparing</span><span>Forbrug</span><span>Slutsaldo</span></div>'+rows.map(r=>'<button class="plan-row" data-plan-month="'+safe(r.month)+'" aria-pressed="'+(r.month===planSelected)+'"><span>'+safe(titleMonth(r.month))+(r.active?"*":"")+'</span>'+[r.opening,r.income,r.expense,r.savings,r.spending].map(n=>'<span>'+planMoney(n)+'</span>').join("")+'<strong class="'+planSigned(r.closing)+'">'+planMoney(r.closing)+'</strong></button>').join("")+'</div></div><p class="plan-note">* Aktiv periode: kun resterende beløb fra banksaldo '+safe(b.asOf||"ukendt dato")+'. Næste periodes startsaldo følger den foregående prognose. Negative saldi videreføres.</p></div>';
+ h+='<div class="card budget-pad"><div class="sectionhead"><h2>Økonomisk udvikling</h2><span class="muted">Prognose · '+(b.cycleMode==="salary"?"Lønperioder":"Kalendermåneder")+'</span></div>'+planChart(rows)+'<div class="plan-scroll"><div class="plan-table"><div class="plan-row muted"><span>Periode</span><span>Startsaldo</span><span>Indtægt</span><span>Udgifter</span><span>Fast opsparing</span><span>Forbrug</span><span>Ekstra opsparing</span><span>Slutsaldo</span><span>Opsparing i alt</span></div>'+rows.map(r=>'<button class="plan-row" data-plan-month="'+safe(r.month)+'" aria-pressed="'+(r.month===planSelected)+'"><span>'+safe(titleMonth(r.month))+(r.active?"*":"")+'</span>'+[r.opening,r.income,r.expense,r.savings,r.spending,r.auto].map(n=>'<span>'+planMoney(n)+'</span>').join("")+'<strong class="'+planSigned(r.closing)+'">'+planMoney(r.closing)+'</strong><strong class="saving">'+planMoney(r.savingsClosing)+'</strong></button>').join("")+'</div></div><p class="plan-note">* Aktiv periode: kun resterende beløb fra banksaldo '+safe(b.asOf||"ukendt dato")+'. Næste periodes startsaldo følger den foregående prognose. Negative saldi videreføres.</p></div>';
  h+=planDetail(detail,b);
  h+='<div class="card budget-pad"><div class="sectionhead"><h2>'+ (edit?"Redigér planpost":"Tilføj planpost")+'</h2><span class="muted">Ændrer ikke regnskabet</span></div><form id="planEntryForm" class="plan-form"><label>Type<select id="planKind">'+planOptions([["expense","Ekstra udgift"],["income","Ekstra indtægt"],["savings","Ekstra opsparing"],["spending","Forbrugsbudget"],["override","Ændr eksisterende aftale"]],kind)+'</select></label><label>Fra periode<select id="planMonth">'+planOptions(monthOptions,edit?.month||planSelected)+'</select></label><label id="planNameLabel">Navn<input id="planName" maxlength="100" placeholder="Fx ferie eller lønstigning" value="'+safe(edit?.name||"")+'"></label><label id="planTargetLabel" '+(kind==="override"?"":"hidden")+'>Betalingsaftale<select id="planTarget">'+planOptions([["","Vælg aftale"],...targets],edit?.target||"")+'</select></label><label>Beløb i kr.<input id="planAmount" inputmode="decimal" placeholder="0,00" value="'+safe(planValue(edit?.amount))+'" required></label><label>Gælder<select id="planRepeat">'+planOptions([["once","Kun denne periode"],["repeat","Fra perioden og frem"]],edit?.repeat?"repeat":"once")+'</select></label><div class="plan-actions"><button type="submit" class="primary"'+disabled+'>'+(edit?"Anvend ændring":"Tilføj til scenarie")+'</button>'+(edit?'<button type="button" data-plan-cancel>Annulér</button>':"")+'</div></form><p class="plan-note">Ved ændring af en aftale indtastes det nye fulde beløb. Ekstra poster lægges oveni. Planlagte enkeltposter flyttes ikke til regnskabet, og når en periode bliver aktiv, anvendes kun bankens resterende faste poster og forbrugsbudget.</p></div>';
  const entries=p.entries.slice().sort((a,b)=>a.month.localeCompare(b.month));
@@ -325,9 +393,19 @@ async function requestPlanning(save=false){
 function openPlan(){if(planDirty){renderPlanning();return;}requestPlanning();}
 function planChange(){planDirty=true;renderPlanning();}
 $("planRefresh").onclick=()=>{if(!planDirty||window.confirm("Hent nyt grundlag og kassér ikke-gemte ændringer?"))requestPlanning();};
-$("planContent").addEventListener("change",e=>{if(e.target.id==="planKind"){$("planTargetLabel").hidden=e.target.value!=="override";}});
+$("planContent").addEventListener("change",e=>{if(e.target.id==="planKind"){$("planTargetLabel").hidden=e.target.value!=="override";}if(e.target.id==="planStrategy")$("planFixedLabel").hidden=e.target.value!=="fixed";if(e.target.dataset.planGoalDate!==undefined&&!planBusy&&planDraft){const id=e.target.dataset.planGoalDate,v=e.target.value;planDraft.goalDates={...(planDraft.goalDates||{})};if(v)planDraft.goalDates[id]=v+"-01";else delete planDraft.goalDates[id];planChange();}});
 $("planContent").addEventListener("submit",e=>{
  e.preventDefault();if(planBusy||!planDraft)return;
+ if(e.target.id==="planStrategyForm"){
+  const buffer=planParse($("planBuffer").value),fixed=planParse($("planFixed").value),strategy=$("planStrategy").value;
+  if(buffer===null||fixed===null){$("planStatus").textContent="Angiv gyldig buffer og opsparing.";return;}
+  Object.assign(planDraft,{buffer,fixed,strategy});planChange();return;
+ }
+ if(e.target.id==="planPurchaseForm"){
+  const n=planParse($("planPurchase").value),out=$("planPurchaseResult");if(n===null||n<=0){out.textContent="Angiv et positivt købsbeløb.";return;}
+  const b=planData.basis,rows=planCalculate(b,planDraft),found=rows.find(r=>r.capacity!==null&&r.capacity>=n);
+  out.textContent=found?"Tidligst ved slutningen af "+titleMonth(found.month)+" – hvis ekstra opsparing omprioriteres.":rows.some(r=>r.capacity===null)?"Afventer sikkert prognosegrundlag.":"Ikke plads i de viste perioder uden at ændre planen eller bruge opsparingen.";return;
+ }
  if(e.target.id==="planSpendingForm"){
   const n=planParse($("planSpending").value);if(n===null){$("planStatus").textContent="Angiv et gyldigt forbrugsbudget.";return;}planDraft.spending=n;planChange();return;
  }
@@ -343,6 +421,8 @@ $("planContent").addEventListener("submit",e=>{
 });
 $("planContent").addEventListener("click",e=>{
  const b=e.target.closest("button");if(!b||planBusy||!planDraft)return;const d=b.dataset;
+ if(d.planGoalsSettings!==undefined){setPage("settings");$("settingsBudget").open=true;return;}
+ if(d.planGoalUp!==undefined||d.planGoalDown!==undefined){const rows=planCalculate(planData.basis,planDraft),ids=rows.goals.map(g=>g.id),id=d.planGoalUp??d.planGoalDown,i=ids.indexOf(id),j=i+(d.planGoalUp!==undefined?-1:1);if(i>=0&&j>=0&&j<ids.length){[ids[i],ids[j]]=[ids[j],ids[i]];planDraft.goalOrder=ids;planChange();}return;}
  if(d.planMonth!==undefined){planSelected=d.planMonth;planEditId="";renderPlanning();}
  else if(d.planDefault!==undefined){planDraft.spending=null;planChange();}
  else if(d.planEdit!==undefined){planEditId=d.planEdit;renderPlanning();$("planEntryForm")?.scrollIntoView({block:"nearest"});}
