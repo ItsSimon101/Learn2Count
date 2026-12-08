@@ -5,7 +5,7 @@ html[data-theme=dark] body{min-height:100vh;background:radial-gradient(ellipse a
 /* History: five equal annual metrics and a readable monthly breakdown on phones. */
 .annual{grid-template-columns:repeat(5,minmax(0,1fr))}
 .annual .value{font-size:clamp(16px,2.1vw,25px)}
-#historyRows .historyrow{grid-template-columns:1.15fr repeat(6,minmax(0,1fr)) auto;gap:10px}
+#historyRows .historyrow{grid-template-columns:1.15fr repeat(5,minmax(0,1fr)) auto;gap:10px}
 #historyRows .historymetric.history-balance small{display:block;color:var(--muted);font-size:11px}
 #historyRows .history-balance strong{font-weight:700}
 #historyRows .history-explanation{grid-column:1/-1;font-size:12px;color:var(--muted);padding-top:2px}
@@ -25,7 +25,7 @@ html[data-theme=dark] body{min-height:100vh;background:radial-gradient(ellipse a
  #historyRows .historyrow button{justify-self:end;align-self:center}
 }
 .insight-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.insight-kpis>div{min-width:0}.insight-kpis strong{overflow-wrap:anywhere}#historyInsights>.card{margin-bottom:18px}</style></head><body>
-<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">2.1.0</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
+<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">2.1.1</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
 <main class="wrap"><section id="auth" class="card auth" hidden><div class="logo" aria-hidden="true">=</div><h1>Log ind</h1><form id="loginForm"><label>E-mail<input name="email" type="email" autocomplete="email" required></label><label>Adgangskode<input name="password" type="password" autocomplete="current-password" required minlength="6"></label><div class="actions"><button class="primary" type="submit">Log ind</button><button type="button" id="signup">Opret konto</button></div></form><button id="forgot" class="ghost" style="margin-top:14px">Glemt adgangskode?</button><p id="authStatus" class="status" role="status"></p></section>
 <section id="recovery" class="card auth" hidden><h1>Ny adgangskode</h1><form id="recoveryForm"><label>Ny adgangskode<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary" type="submit">Gem adgangskode</button></form><p id="recoveryStatus" class="status" role="status"></p></section><section id="loading" class="card settings"><p>Åbner Learn2Count…</p></section>
 <section id="app" hidden><nav class="nav" aria-label="Sider"><button data-page="budget" class="active">Budget</button><button data-page="spending">Forbrug</button><button data-page="history">Historik</button><button data-page="settings">Indstillinger</button></nav>
@@ -139,22 +139,7 @@ function renderHistory(){
  const recent=selected.filter(h=>h.net!==null).slice().reverse(),max=Math.max(1,...recent.map(h=>Math.abs(h.net)));
  $("chart").innerHTML=recent.length?recent.map(h=>{const n=h.net,label=titleMonth(h.month).split(" ")[0].slice(0,3);return '<div class="chartitem" title="'+safe(titleMonth(h.month)+": "+money(n)+(h.spendingComplete?"":" · Foreløbig"))+'"><div class="bartrack"><div class="bar '+(n<0?"minus":"")+'" style="height:'+Math.abs(n)/max*50+'%"></div></div><small>'+safe(label)+'</small></div>';}).join(""):'<p class="muted" style="align-self:center">Ingen sammenlignelige perioder</p>';
  const metric=(label,amount,cls="")=>'<div class="historymetric"><small>'+label+'</small><strong class="money '+cls+'">'+(amount===null?"—":money(amount))+'</strong></div>';
- const closingMetric=h=>{const c=h.closingBalance,n=c?.free==null?null:cents(c.free);return '<div class="historymetric history-balance"><small>'+(!c?"Slutsaldo (ukendt)":c.estimated?"Slutsaldo uden opsparing (beregnet)":"Saldo uden opsparing")+'</small><strong class="money '+(n===null?"muted":n<0?"negative":"positive")+'">'+(n===null?"—":money(n))+'</strong></div>';};
- const correction=h=>(h.reportingAdjustments||[]).map(a=>'<div class="history-explanation">'+safe(a.name)+' (manuel udligning, ikke medregnet i indtægter): '+money(cents(a.amount))+'</div>').join("");
- const explanation=h=>{
- if(!h.bankBased||!Number.isFinite(h.rawMovement)||h.net===null)return "";
- const movement=cents(h.rawMovement),o=h.openingBalance,c=h.closingBalance,parts=[];
- if(Number.isFinite(o?.free))parts.push("Startsaldo uden opsparing: "+money(cents(o.free)));
- // The change in spendable cash differs from the period result due to actual financing,
- // internal transfers, refund timing, and savings-account movements.
- if(Number.isFinite(o?.free)&&Number.isFinite(c?.free)){
-  const other=cents(c.free)-cents(o.free)-h.net;
-  if(other)parts.push("Øvrig saldoændring: "+money(other));
- }else if(movement!==h.net)parts.push("Øvrige bogførte bevægelser: "+money(movement-h.net));
- if(h.classificationDifference)parts.push("Uafklaret klassifikationsforskel: "+money(cents(h.classificationDifference)));
- return parts.length?'<div class="history-explanation">'+parts.join(" · ")+'</div>':"";
- };
- $("historyRows").innerHTML='<div class="sectionhead"><h2>Månedsoversigt</h2></div><div class="historyrow header"><span>Måned</span><span>Indbetalinger</span><span>Udgifter</span><span>Opsparing</span><span>Forbrug</span><span>Periodens resultat</span><span>Slutsaldo uden opsparing</span><span></span></div>'+selected.map(h=>'<div class="historyrow"><div class="history-month"><strong>'+safe(titleMonth(h.month))+'</strong><div class="muted">'+(h.period?cycleLabel(h.period):h.month===activeMonth?"Aktuel":Number(h.pending)?h.pending+" ubekræftede":"")+(!h.spendingKnown?" · Forbrug mangler":!h.spendingComplete?" · Foreløbig":"")+'</div></div>'+metric("Indbetalinger",h.hasLedger?cents(h.income):null,"positive")+metric("Udgifter",h.hasLedger?cents(h.expense):null,"negative")+metric("Opsparing",h.hasLedger?cents(h.savings??0):null,"saving")+metric("Forbrug",h.spendingKnown?cents(h.spending):null,"negative")+metric("Periodens resultat",h.net,h.net<0?"negative":"positive")+closingMetric(h)+'<button class="ghost icon" data-month="'+h.month+'" aria-label="Åbn '+safe(titleMonth(h.month))+'">›</button>'+correction(h)+explanation(h)+'</div>').join("");
+ $("historyRows").innerHTML='<div class="sectionhead"><h2>Månedsoversigt</h2></div><div class="historyrow header"><span>Måned</span><span>Indbetalinger</span><span>Udgifter</span><span>Opsparing</span><span>Forbrug</span><span>Periodens resultat</span><span></span></div>'+selected.map(h=>'<div class="historyrow"><div class="history-month"><strong>'+safe(titleMonth(h.month))+'</strong><div class="muted">'+(h.period?cycleLabel(h.period):h.month===activeMonth?"Aktuel":Number(h.pending)?h.pending+" ubekræftede":"")+(!h.spendingKnown?" · Forbrug mangler":!h.spendingComplete?" · Foreløbig":"")+'</div></div>'+metric("Indbetalinger",h.hasLedger?cents(h.income):null,"positive")+metric("Udgifter",h.hasLedger?cents(h.expense):null,"negative")+metric("Opsparing",h.hasLedger?cents(h.savings??0):null,"saving")+metric("Forbrug",h.spendingKnown?cents(h.spending):null,"negative")+metric("Periodens resultat",h.net,h.net<0?"negative":"positive")+'<button class="ghost icon" data-month="'+h.month+'" aria-label="Åbn '+safe(titleMonth(h.month))+'">›</button>'+'</div>').join("");
 }
 
 $("historyYear").onchange=e=>{historyYear=e.target.value;renderHistory();};$("historyRows").onclick=e=>{const b=e.target.closest("[data-month]");if(b&&!busy&&!budgetBusy){budgetFollow=false;$("budgetMonth").value=b.dataset.month.slice(0,7);setPage("budget");}};
