@@ -2210,7 +2210,8 @@ function privateSalaryEligible(r,today){
  if(typeof r.id!=="string"||!Number.isFinite(r.amount)||r.amount>=0||typeof r.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||r.date>today||r.transfer||r.possibleInternal||r.internalExact||r.refund)return false;
  const d=new Date(r.date+"T00:00:00Z");
  if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==r.date)return false;
- const text=budgetText((r.description||"")+" "+(r.merchant||""));
+ // The bank name is not evidence of financing. Strip only that complete name, not real loan words.
+ const text=budgetText((r.description||"")+" "+(r.merchant||"")).replace(/(?:^| )lån (?:og )?spar(?= |$)/gu," ");
  return !/(?:^| )(?:refusion|refund|tilbagebetaling|retur|lån|overførsel fra egen konto)(?: |$)/u.test(text);
 }
 function privateSalaryFallback(r){
