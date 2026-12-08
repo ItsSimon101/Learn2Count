@@ -260,6 +260,37 @@ function loanRepaymentClue(r){
  return /(?:^|[^\p{L}])(?:lån(?:et|eafdrag|ebetaling|eydelser?)?|laan(?:et|eafdrag|ebetaling|eydelser?)?|afdrag|låneydelse|lånebetaling|billån|forbrugslån|realkredit|loan|loan repayment|mortgage|amortisation|amortization)(?=$|[^\p{L}])/u.test(t);
 }
 
+function ownerNameLabel(r,hash,normalize){
+ return hash("owner-name:"+normalize(r.merchant))==="231aac96547f60cfc885d7cc98c6465ad42336cefd36e93efe0db51c83f53a71";
+}
+
+function destinationEvidence(state,r,hash){
+ const snap=state.bankBalances,metadata=state.accountMetadata,accounts=snap?.accounts||[],entries=metadata?.entries||[];
+ const text=ownerReturnTokenFromText(r.description,hash),structured=r.ownerReturnDestinationToken;
+ if(structured&&(!/^dk:[a-f0-9]{64}$/.test(structured)||text&&text!==structured))return {status:"conflict",explicitText:!!text,structured:!!structured};
+ const token=structured||text,base={explicitText:!!text,structured:!!structured};
+ if(!token)return {...base,status:"missing"};
+ if(!snap?.sessionTag||metadata?.tag!==snap.sessionTag||!accounts.length||accounts.length!==snap.expectedCount||new Set(accounts.map(a=>a.id)).size!==accounts.length||!accounts.some(a=>a.id===r.accountId))return {...base,status:"incomplete"};
+ const byId=new Map(entries.map(a=>[a.id,a]));
+ if(!accounts.every(a=>byId.get(a.id)?.tokens?.some(t=>typeof t==="string"&&t.startsWith("dk:"))))return {...base,status:"incomplete"};
+ const matches=entries.filter(a=>a.tokens?.includes(token));
+ if(matches.length>1)return {...base,status:"conflict"};
+ if(matches.length===1)return {...base,status:matches[0].id===r.accountId?"same_account":"connected",target:matches[0].id};
+ return {...base,status:"unmatched_0400"};
+}
+
+function recoverExplicitDestinations(state,rows,hash,clearPurchase,loanRepaymentClue,privatePurchaseMask){
+ // Only recover exact destination-account evidence. Never pair purchases or approved loan payments.
+ const protectedKeys=new Set((state.agreements||[]).filter(a=>a.kind==="expense"||a.kind==="savings").flatMap(a=>(a.samples||[]).map(x=>x.key)));
+ const financing=new Set(Object.keys(state.financing||{}));
+ return rows.map(r=>{
+  if(!Number.isFinite(r.amount)||r.amount<=0||r.refund||r.sharedBoundary||r.internalExact||r.targetAccountId||r.externalExact||clearPurchase(r)||loanRepaymentClue(r)||privatePurchaseMask(state,r.id)!==null||protectedKeys.has(r.id)||financing.has(r.id)||(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId])return r;
+  const e=destinationEvidence(state,r,hash);
+  if(e.status!=="connected"||r.pairedAccountId&&r.pairedAccountId!==e.target)return r;
+  return {...r,internalExact:true,externalExact:false,targetAccountId:e.target,transfer:true,possibleInternal:false,recoveredDestination:true};
+ });
+}
+
 function ownerReturnAssumption(state,r,hash,clearPurchase,privatePurchaseMask){
  if(!r||!Number.isFinite(r.amount)||r.amount<=0||r.refund||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||clearPurchase(r)||loanRepaymentClue(r)||privatePurchaseMask(state,r.id)!==null)return false;
  const snapshot=state.bankBalances,metadata=state.accountMetadata,accounts=snapshot?.accounts||[],entries=metadata?.entries||[];
@@ -391,7 +422,7 @@ function foldOwnerReturns(state,rows,agreements,boundary,financing,manualReceipt
   // Only the owner-confirmed destination is assigned to Josefine.
   // The earlier fallback is restricted to explicit "Til 0400 ..." text, not structured account data alone.
   const isJosefine=token===confirmedDestination;
-  const candidates=isJosefine?josefine:textToken&&token===textToken?simon:[];
+  const candidates=isJosefine?josefine:(textToken&&token===textToken||r.ownerReturnDestinationToken&&ownerNameLabel(r,hash,budgetText))?simon:[];
   if(candidates.length!==1)continue; // Never create a third source or guess when the person is ambiguous.
   const a=candidates[0],source=isJosefine?"owner-return-josefine":"owner-return-simon",group="private:"+source;
   const rr={...r,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,sharedBoundary:true,privateSourceId:source,ownerAssumedReturn:true};
@@ -1213,7 +1244,7 @@ async function netArchive(u,state){
   const blocks=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(m),p_to:monthAt(Math.min(end,m+11))});
   for(const b of blocks||[])for(const r of unseal(b.state).rows||[])if(r.id&&r.accountId)rows.set(r.id,r);
  }
- return [...rows.values()];
+ return recoverExplicitDestinations(state,[...rows.values()],hash,clearPurchase,loanRepaymentClue,privatePurchaseMask);
 }
 function netCandidates(rows,state,query=""){
  const groups=new Map(),blocked=new Set([...internalKeySet(state),...financingKeys(state)]),q=String(query||"").trim().toLocaleLowerCase("da-DK").slice(0,100);
@@ -1383,7 +1414,7 @@ async function archiveAnalysis(u,state,from,to){
   const batch=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(m),p_to:monthAt(Math.min(end,m+11))});
   for(const p of batch||[])blocks.push({...unseal(p.state),month:p.month,updated:p.updated});
  }
- const raw=detectInternal([...new Map(blocks.flatMap(b=>b.rows||[]).map(r=>[r.id,r])).values()]);
+ const raw=detectInternal(recoverExplicitDestinations(state,[...new Map(blocks.flatMap(b=>b.rows||[]).map(r=>[r.id,r])).values()],hash,clearPurchase,loanRepaymentClue,privatePurchaseMask));
  const rows=applySpendingCategories(raw,state,budgetText,spendProviders,privatePurchaseMask,excludedAccountIds,internalKeySet,financingKeys,improvedSpendCategory);
  return {rows,blocks};
 }
@@ -1852,11 +1883,14 @@ function auditSnapshot(state,archive,ledger,info,range,bank,combined,view,analys
  const agreementByReceipt=new Map(),manualByReceipt=new Map(),fin=financingKeys(state),internal=internalKeySet(state);
  for(const a of state.agreements||[])for(const x of a.samples||[])agreementByReceipt.set(x.key,{id:a.id,kind:a.kind});
  for(const r of ledger.rows||[])if(r.confirmed&&r.fingerprint)manualByReceipt.set(r.fingerprint,r);
- const visible=new Map((view.rows||[]).map(r=>[r.id,r]));
+ const fullView=spendView(state,archive.rows,ledger,{from:exportFrom,to:range.to},analysis);
+ const visible=new Map((fullView.rows||[]).map(r=>[r.id,r]));
  const hidden=(id)=>privatePurchaseMask(state,id)!==null;
  const redacted=(r)=>hidden(r.id)||hidden(analysis?.links?.get(r.id)?.original?.id);
  const category=r=>{const c=(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;return spendCategories.includes(c)?c:"Øvrigt";};
  const transactionRows=[],privateAggregate=new Map(),unknown={count:0};
+ const ownAliases=new Map([...excluded].map((id,i)=>[id,"P"+(i+1)]));
+ const accountLabel=id=>accountAliases.get(id)||ownAliases.get(id)||null;
  for(const r of new Map((archive.rows||[]).filter(r=>r.date>=exportFrom&&r.date<=range.to).map(r=>[r.id,r])).values()){
   if(!r.id||excluded.has(r.accountId))continue;
   if(!accountAliases.has(r.accountId)||!Number.isFinite(r.amount)){unknown.count++;continue;}
@@ -1867,7 +1901,13 @@ function auditSnapshot(state,archive,ledger,info,range,bank,combined,view,analys
    const period=info.ready?info.periods.find(p=>r.date>=p.from&&r.date<=p.to)?.month:r.date.slice(0,7)+"-01";
    const key=period||"outside_budget",g=privateAggregate.get(key)||{period:key,count:0,netCents:0};g.count++;g.netCents+=amount;privateAggregate.set(key,g);continue;
   }
-  transactionRows.push({ref:alias(r.id),account:accountAliases.get(r.accountId),date:r.date,amountCents:amount,classification,category:category(r),provider:!r.sharedBoundary&&knownProviders.has(r.merchant)?r.merchant:null,agreement:a?agreements.get(a.id):null,alreadyBudgeted:!!v?.alreadyBudgeted,excludedFromSpending:!!v?.excluded,movedToBudget:!!m?.fromSpending,refundOf:link&&!hidden(link.original.id)?alias(link.original.id):null,refundAttributedTo:link?.original?.date||null,transferEvidence:{internal:!!r.internalExact,possible:!!r.possibleInternal,external:!!r.externalExact}});
+  transactionRows.push({ref:alias(r.id),account:accountAliases.get(r.accountId),date:r.date,amountCents:amount,classification,category:category(r),provider:!r.sharedBoundary&&knownProviders.has(r.merchant)?r.merchant:null,agreement:a?agreements.get(a.id):null,alreadyBudgeted:!!v?.alreadyBudgeted,excludedFromSpending:!!v?.excluded,shownInSpending:!!v&&countedSpending(v),spendingAttributedDate:v?.date||null,movedToBudget:!!m?.fromSpending,refundOf:link&&!hidden(link.original.id)?alias(link.original.id):null,refundAttributedTo:link?.original?.date||null,transferEvidence:{internal:!!r.internalExact,possible:!!r.possibleInternal,external:!!r.externalExact,transfer:!!r.transfer,remembered:internal.has(r.id),target:accountLabel(r.targetAccountId),paired:accountLabel(r.pairedAccountId)},review:(()=>{
+   const e=destinationEvidence(state,r,hash);
+   const name=ownerNameLabel(r,hash,budgetText)?"Simon":budgetText(r.merchant)==="til"?"Til":null;
+   const loan=loanRepaymentClue(r);
+   if(!name&&!loan&&!r.transfer&&!r.possibleInternal&&!internal.has(r.id)&&!r.sharedBoundary&&e.status==="missing")return null;
+   return {label:name,loan,destination:e.status,destinationAccount:accountLabel(e.target),explicitText:e.explicitText,structured:e.structured,ownerReturn:!!r.ownerAssumedReturn,person:r.ownerAssumedReturn?(r.privateSourceId==="owner-return-josefine"?"Josefine":"Simon"):null,recoveredDestination:!!r.recoveredDestination};
+  })()});
  }
  const agreementRows=(combined.rows||[]).map(r=>({ref:agreements.get(r.id)||null,kind:r.kind,method:r.method,cadence:r.cadence,expectedCents:Number.isFinite(r.expected)?minor(r.expected):null,actualCents:Number.isFinite(r.actual)?minor(r.actual):null,uncertain:!!r.uncertain,manualConfirmation:!!r.manualConfirmation}));
  const manualRows=(combined.manual||[]).map(r=>({kind:r.kind,amountCents:minor(r.amount),confirmed:!!r.confirmed,recurring:!!r.recurring,matchedAgreement:agreements.get(r.matched)||null,fromSpending:!!r.fromSpending,bookingDate:r.bookingDate||null,refundCents:minor(r.refundAmount||0)}));
