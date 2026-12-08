@@ -33,16 +33,16 @@ html[data-theme=dark] body{min-height:100vh;background:radial-gradient(ellipse a
 
 #planning .plan-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
 #planning .plan-kpi{padding:16px;min-width:0}#planning .plan-kpi strong{display:block;font-size:clamp(18px,2.4vw,27px);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
-#planning .plan-row{display:grid;grid-template-columns:1.15fr repeat(8,minmax(0,1fr));align-items:center;gap:8px;padding:12px 4px;border-bottom:1px solid var(--line);width:100%;text-align:right;background:transparent;border-radius:0}
+#planning .plan-row{display:grid;grid-template-columns:1.15fr repeat(10,minmax(0,1fr));align-items:center;gap:8px;padding:12px 4px;border-bottom:1px solid var(--line);width:100%;text-align:right;background:transparent;border-radius:0}
 #planning .plan-row span:first-child{text-align:left}#planning .plan-row strong{font-variant-numeric:tabular-nums}#planning button.plan-row{border:0;border-bottom:1px solid var(--line)}#planning button.plan-row[aria-pressed=true] span:first-child{color:var(--accent);font-weight:750}
-#planning .plan-scroll{overflow:auto}#planning .plan-table{min-width:980px}#planning .plan-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#planning .plan-form label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+#planning .plan-scroll{overflow:auto}#planning .plan-table{min-width:1180px}#planning .plan-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#planning .plan-form label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
 #planning .plan-chart{display:flex;align-items:stretch;gap:6px;min-width:600px;height:176px;padding:8px 0 24px}#planning .plan-bar-cell{flex:1;min-width:0;position:relative;background:transparent;border:0;padding:0}
 #planning .plan-bar{position:absolute;left:22%;right:22%;border-radius:4px;background:var(--accent);min-height:1px}#planning .plan-bar.minus{background:var(--red)}#planning .plan-bar-label{position:absolute;top:100%;left:0;right:0;font-size:11px;color:var(--muted);padding-top:5px}
 #planning .plan-zero{position:absolute;top:50%;height:1px;background:var(--line);left:0;right:0}#planning .plan-bar-cell[aria-pressed=true] .plan-bar-label{color:var(--accent);font-weight:750}
 #planning .plan-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}#planning .plan-entry{padding:10px 0;border-bottom:1px solid var(--line)}#planning .plan-note{margin-top:8px;color:var(--muted);font-size:13px}#planning .plan-form [hidden]{display:none}
 @media(max-width:650px){#planning .plan-grid{grid-template-columns:1fr}#planning .plan-form{grid-template-columns:1fr}.nav{overflow-x:auto}.nav button{white-space:nowrap;flex-shrink:0}}
 #planning .plan-progress{height:8px;background:var(--line);border-radius:8px;overflow:hidden;margin:6px 0}#planning .plan-progress i{height:100%;display:block;background:var(--accent);border-radius:8px}#planning .plan-insights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}#planning .plan-insights>div{padding:12px;border:1px solid var(--line);border-radius:10px}#planning .plan-insights strong{display:block;font-size:20px}#planning .plan-svg{min-width:580px;width:100%;height:auto;display:block}#planning .goal-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#planning .goal-controls input{width:auto}#planning .goal-controls button{padding:4px 8px}#planning .plan-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}@media(max-width:650px){#planning .plan-insights{grid-template-columns:1fr}}#planning .plan-preset{padding:18px}#planning .preset-section{padding:14px 0;border-top:1px solid var(--line);margin-top:12px}#planning .preset-section h3{margin:0 0 8px;font-size:15px;font-weight:700}#planning .preset-income{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,230px);gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}#planning .preset-income label small{display:block;color:var(--muted)}#planning .preset-income-input{display:flex;gap:6px;align-items:center}#planning .preset-income-input input{text-align:right;font-variant-numeric:tabular-nums}#planning .plan-result-heading{margin-top:28px;border-top:1px solid var(--line);padding-top:18px}#planning .plan-result-heading h1{font-size:23px}#planning .preset-section:last-child{padding-bottom:0}#planning #planPurchaseResult:empty{display:none}@media(max-width:500px){#planning .preset-income{grid-template-columns:1fr}#planning .preset-income-input input{text-align:left}}</style></head><body>
-<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">3.2.0</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
+<header class="top"><div class="brand"><div class="logo" aria-hidden="true">=</div> Learn2Count<span style="font-size:12px;color:var(--muted);font-weight:500;letter-spacing:0">3.3.0</span></div><div class="actions"><span id="email" class="muted email"></span><button id="theme" class="ghost icon" title="Skift farvetema" aria-label="Skift farvetema">◐</button><button id="logout" class="ghost" hidden>Log ud</button></div></header>
 <main class="wrap"><section id="auth" class="card auth" hidden><div class="logo" aria-hidden="true">=</div><h1>Log ind</h1><form id="loginForm"><label>E-mail<input name="email" type="email" autocomplete="email" required></label><label>Adgangskode<input name="password" type="password" autocomplete="current-password" required minlength="6"></label><div class="actions"><button class="primary" type="submit">Log ind</button><button type="button" id="signup">Opret konto</button></div></form><button id="forgot" class="ghost" style="margin-top:14px">Glemt adgangskode?</button><p id="authStatus" class="status" role="status"></p></section>
 <section id="recovery" class="card auth" hidden><h1>Ny adgangskode</h1><form id="recoveryForm"><label>Ny adgangskode<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary" type="submit">Gem adgangskode</button></form><p id="recoveryStatus" class="status" role="status"></p></section><section id="loading" class="card settings"><p>Åbner Learn2Count…</p></section>
 <section id="app" hidden><nav class="nav" aria-label="Sider"><button data-page="budget" class="active">Budget</button><button data-page="spending">Forbrug</button><button data-page="history">Historik</button><button data-page="planning">Planlægning</button><button data-page="settings">Indstillinger</button></nav>
@@ -249,7 +249,7 @@ function clearBudget(){selectedResultMonth="";document.querySelectorAll(".settin
 let planData=null,planDraft=null,planBusy=false,planSaving=false,planGeneration=0,planSelected="",planEditId="",planDirty=false,planTimer=null,planConflict=[],planUi={},planStorageFailed=false;
 function clearPlanning(){clearTimeout(planTimer);planTimer=null;planGeneration++;planData=null;planDraft=null;planBusy=false;planSaving=false;planSelected="";planEditId="";planDirty=false;planConflict=[];planUi={};planStorageFailed=false;$("planContent").innerHTML="";$("planStatus").textContent="";}
 function planClone(v){return JSON.parse(JSON.stringify(v));}
-const planFields=["spending","strategy","buffer","fixed","goalOrder"];
+const planFields=["spending","strategy","buffer","fixed","goalOrder","investmentMode","investmentMonthly","investmentShare","investmentRate","investmentStart"];
 function planCanonical(v){if(v===undefined)return "undefined";if(v===null||typeof v!=="object")return JSON.stringify(v);if(Array.isArray(v))return "["+v.map(planCanonical).join(",")+"]";return "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+planCanonical(v[k])).join(",")+"}";}
 function planSame(a,b){return planCanonical(a)===planCanonical(b);}
 function planContentEqual(a,b){return !!a&&!!b&&planFields.every(k=>planSame(a[k],b[k]))&&planSame(a.incomePreset||{},b.incomePreset||{})&&planSame(a.goalDates||{},b.goalDates||{})&&planSame(a.entries||[],b.entries||[]);}
@@ -273,7 +273,7 @@ const planEntryFields=["planKind","planMonth","planName","planTarget","planAmoun
 function planClearEntryUi(){for(const k of planEntryFields)delete planUi[k];planPersistUi();}
 function planStatusMessage(message){$("planStatus").textContent=message+(planStorageFailed?" · Lokal kladde kunne ikke gemmes i browseren.":"");const indicator=$("planSaveIndicator");if(indicator)indicator.textContent=planConflict.length?"Samtidig ændring – vælg løsning":planSaving?"Gemmer automatisk…":planDirty?"Afventer automatisk gemning":"Alle ændringer gemt";}
 function planSchedule(delay=650){clearTimeout(planTimer);planTimer=null;if(!planDirty||planConflict.length||!user)return;planTimer=setTimeout(()=>{planTimer=null;savePlanning();},delay);}
-function planRestoreUi(){for(const [id,value] of Object.entries(planUi)){const e=$(id);if(!e)continue;if(e.tagName==="SELECT"&&![...e.options].some(o=>o.value===value))continue;e.value=value;}if($("planKind"))$("planTargetLabel").hidden=$("planKind").value!=="override";if($("planStrategy"))$("planFixedLabel").hidden=$("planStrategy").value!=="fixed";}
+function planRestoreUi(){for(const [id,value] of Object.entries(planUi)){const e=$(id);if(!e)continue;if(e.tagName==="SELECT"&&![...e.options].some(o=>o.value===value))continue;e.value=value;}if($("planKind"))$("planTargetLabel").hidden=$("planKind").value!=="override";if($("planStrategy"))$("planFixedLabel").hidden=$("planStrategy").value!=="fixed";if($("planInvestMode")){$("planInvestMonthlyLabel").hidden=$("planInvestMode").value!=="fixed";$("planInvestShareLabel").hidden=$("planInvestMode").value!=="share";}}
 
 function planMoney(n){return Number.isSafeInteger(n)?money(n):"—";}
 function planSigned(n){return n===null?"muted":n<0?"negative":"positive";}
@@ -284,6 +284,12 @@ function planLatest(entries,m){return entries.filter(e=>planApplies(e,m)).sort((
 // A one-time clean start for the 2027 forecast. Actual periods and bank balances are never rewritten.
 const PLAN_FRESH_START="2027-01-01";
 function planFreshStart(b){return b.current<PLAN_FRESH_START;}
+function planPercent(v,negative=false){
+ const x=String(v).trim().replace(",",".");if(!(negative?/^-?\d+(?:\.\d{1,2})?$/:/^\d+(?:\.\d{1,2})?$/).test(x))return null;
+ const n=Math.round(Number(x)*100);return Number.isSafeInteger(n)&&n>=(negative?-9900:0)&&n<=10000?n:null;
+}
+function planInvestSettings(p){return {mode:p.investmentMode??"off",monthly:p.investmentMonthly??0,share:p.investmentShare??5000,rate:p.investmentRate??500,start:p.investmentStart??0};}
+function planInvestGrowth(value,rate){return Math.round(value*Math.expm1(Math.log1p(rate/10000)/12));}
 function planCalculate(b,p){
  const fresh=planFreshStart(b),openingBalance=fresh?0:b.balance;
  const entries=p.entries||[],spending=m=>planLatest(entries.filter(e=>e.kind==="spending"),m)?.amount??p.spending??b.suggestedSpending??null;
@@ -310,6 +316,7 @@ function planCalculate(b,p){
  function allocate(amount,month){
   let left=Math.max(0,amount);for(const g of goals){const n=Math.min(left,Math.max(0,g.target-g.balance));g.balance+=n;left-=n;if(g.reached===null&&g.balance>=g.target)g.reached=month;}
  }
+ const invest=planInvestSettings(p);let portfolio=invest.start,contributed=0,growth=0;
  let balance=ready?openingBalance:null;
  for(let i=0;i<rows.length;i++){
   const r=rows[i];r.opening=i===0?openingBalance:balance;
@@ -323,9 +330,19 @@ function planCalculate(b,p){
   if(strategy==="dynamic")wanted=r.capacity??0;
   if(strategy==="fixed")wanted=p.fixed??0;
   if(strategy==="goals")wanted=goals.reduce((sum,g)=>{const rest=Math.max(0,g.target-g.balance);const periods=g.date?Math.max(1,(+g.date.slice(0,4)- +r.month.slice(0,4))*12+ +g.date.slice(5,7)- +r.month.slice(5,7)+1):Math.max(1,rows.length-i);return sum+Math.ceil(rest/periods);},0);
-  r.requested=wanted;r.auto=r.capacity===null?null:Math.min(r.capacity,wanted);
+  // Investment and voluntary cash savings share one cash ceiling. Existing fixed savings stay first.
+  const investWanted=invest.mode==="fixed"?invest.monthly:invest.mode==="share"&&r.capacity!==null?Math.floor(r.capacity*invest.share/10000):0;
+  r.investRequested=investWanted;
+  r.investment=invest.mode==="off"?0:r.capacity===null?null:Math.min(r.capacity,investWanted);
+  r.requested=wanted;r.auto=r.capacity===null?null:Math.min(Math.max(0,r.capacity-(r.investment??0)),wanted);
+  r.investOpening=portfolio;
+  // End-of-period contributions accrue returns from the next full period; no full month of growth on a partial active period.
+  r.investReturn=portfolio===null?null:invest.mode==="off"||r.active?0:planInvestGrowth(portfolio,invest.rate);
+  if(portfolio===null||r.investment===null){portfolio=null;contributed=null;growth=null;}
+  else{portfolio+=r.investReturn+r.investment;contributed+=r.investment;growth+=r.investReturn;}
+  r.investClosing=portfolio;r.investContributed=contributed;r.investGrowth=growth;
   // Never claim an automatic transfer if the cash basis or later reserve is unknown.
-  r.closing=r.beforeAuto===null?null:r.beforeAuto-(r.auto??0);
+  r.closing=r.beforeAuto===null?null:r.beforeAuto-(r.auto??0)-(r.investment??0);
   r.extra=r.closing===null||reserve[i]===null?null:Math.max(0,r.closing-reserve[i]);
   r.shortfall=r.closing===null?null:Math.max(0,buffer-r.closing);
   if(savingsBalance!==null&&r.auto!==null){const alloc=Math.max(0,r.auto-Math.max(0,-savingsBalance));savingsBalance+=r.auto;allocate(alloc,r.month);}else savingsBalance=null;
@@ -336,7 +353,7 @@ function planCalculate(b,p){
  }
  const current=rows[0];current.safeSpendNow=fresh?null:Number.isSafeInteger(b.balance)&&Number.isSafeInteger(current.expense)&&Number.isSafeInteger(current.savings)&&reserve[0]!==null?Math.max(0,b.balance-current.expense-current.savings-reserve[0]):null;
  current.safeSpendProjected=current.beforeAuto===null||reserve[0]===null?null:Math.max(0,openingBalance+current.income-current.expense-current.savings-reserve[0]);
- return Object.assign(rows,{goals:goals.map(g=>({...g,balance:savingsBalance===null?null:g.balance})),allocationMismatch,buffer,strategy,fresh});
+ return Object.assign(rows,{goals:goals.map(g=>({...g,balance:savingsBalance===null?null:g.balance})),allocationMismatch,buffer,strategy,fresh,invest});
 }
 function planOptions(items,selected){return items.map(([v,n])=>'<option value="'+safe(v)+'"'+(v===selected?" selected":"")+'>'+safe(n)+'</option>').join("");}
 function planTargets(){const map=new Map();for(const f of planData?.basis?.future||[])for(const a of f.items)if(!a.hidden&&!a.id.startsWith("hidden:")&&!map.has(a.id))map.set(a.id,a);return [...map.values()];}
@@ -349,7 +366,7 @@ function planDetail(row,b){
  if(!row)return "";
  let h='<div class="card budget-pad"><div class="sectionhead"><div><h2>'+safe(titleMonth(row.month))+'</h2><p class="muted">'+(row.active?"Resterende periode fra senest bogførte saldo":"Forventet budget")+'</p></div><strong class="'+planSigned(row.closing)+'">'+planMoney(row.closing)+'</strong></div>';
  const line=(label,n,kind="")=>'<div class="evidence-row"><span>'+safe(label)+'</span><strong class="'+kind+'">'+planMoney(n)+'</strong></div>';
- h+=line(row.active?"Faktisk disponibel saldo":"Forventet startsaldo",row.opening)+line(row.active?"Resterende indtægter":"Indtægter",row.income,"positive")+line(row.active?"Resterende faste udgifter":"Udgifter",row.expense,"negative")+line(row.active?"Resterende opsparing":"Opsparing",row.savings,"saving")+line(row.active?"Forbrug tilbage i planen":"Forbrug",row.spending,"negative")+line("Ekstra automatisk opsparing",row.auto,"saving")+line("Nødvendig reserve til kommende perioder",row.reserve)+line("Forventet slutsaldo",row.closing,planSigned(row.closing))+line("Frit ud over reserve",row.extra)+line("Opsparing i alt",row.savingsClosing,"saving");
+ h+=line(row.active?"Faktisk disponibel saldo":"Forventet startsaldo",row.opening)+line(row.active?"Resterende indtægter":"Indtægter",row.income,"positive")+line(row.active?"Resterende faste udgifter":"Udgifter",row.expense,"negative")+line(row.active?"Resterende opsparing":"Opsparing",row.savings,"saving")+line(row.active?"Forbrug tilbage i planen":"Forbrug",row.spending,"negative")+line("Ekstra automatisk opsparing",row.auto,"saving")+line("Investering",row.investment,"saving")+line("Nødvendig reserve til kommende perioder",row.reserve)+line("Forventet slutsaldo",row.closing,planSigned(row.closing))+line("Frit ud over reserve",row.extra)+line("Opsparing i alt",row.savingsClosing,"saving")+line("Forventet investeringsafkast i perioden",row.investReturn,planSigned(row.investReturn))+line("Investeringsværdi i alt",row.investClosing,"saving");
  if(row.active)h+='<p class="plan-note">Bogført forbrug til dato: '+planMoney(b.spent)+'. Kun endnu ikke bogførte faste poster og resterende forbrugsbudget fratrækkes saldoen.</p>';
  else for(const [kind,label] of [["income","Indtægter"],["expense","Udgifter"],["savings","Opsparing"]]){
   const list=row.items.filter(a=>a.kind===kind);if(!list.length)continue;
@@ -381,9 +398,41 @@ function planAdvice(rows,b,p,disabled){
 function planPurchaseAnswer(b,p,value){
  const n=planParse(value);if(n===null||n<=0)return "";
  // A hypothetical purchase may delay voluntary savings in earlier months too.
- const rows=planCalculate(b,{...p,strategy:"off"}),found=rows.find(r=>r.capacity!==null&&r.capacity>=n);
- return found?"Køb på "+planMoney(n)+": tidligst ved slutningen af "+titleMonth(found.month)+" hvis ekstra opsparing omprioriteres.":rows.some(r=>r.capacity===null)?"Køb: afventer sikkert prognosegrundlag.":"Køb på "+planMoney(n)+": ikke plads i de viste perioder uden at ændre planen eller bruge opsparingen.";
+ const rows=planCalculate(b,{...p,strategy:"off",investmentMode:"off"}),found=rows.find(r=>r.capacity!==null&&r.capacity>=n);
+ return found?"Køb på "+planMoney(n)+": tidligst ved slutningen af "+titleMonth(found.month)+" hvis ekstra opsparing og investeringer omprioriteres.":rows.some(r=>r.capacity===null)?"Køb: afventer sikkert prognosegrundlag.":"Køb på "+planMoney(n)+": ikke plads i de viste perioder uden at ændre planen eller bruge opsparingen.";
 }
+function planInvestEditor(p,disabled){
+ const v=planInvestSettings(p);
+ return '<div class="preset-section"><div class="sectionhead"><h3>Investeringer</h3><small>Prognose · ingen handler</small></div><div class="plan-form"><label>Investeringsstrategi<select id="planInvestMode"'+disabled+'>'+planOptions([["off","Ingen investeringer"],["fixed","Fast beløb pr. periode"],["share","Andel af sikkert overskud"]],v.mode)+'</select></label><label>Forventet årligt afkast (%)<input id="planInvestRate" inputmode="decimal" value="'+safe(planValue(v.rate))+'"'+disabled+'></label><label id="planInvestMonthlyLabel" '+(v.mode==="fixed"?"":"hidden")+'>Investeringsbeløb pr. periode (kr.)<input id="planInvestMonthly" inputmode="decimal" value="'+safe(planValue(v.monthly))+'"'+disabled+'></label><label id="planInvestShareLabel" '+(v.mode==="share"?"":"hidden")+'>Andel af overskud (%)<input id="planInvestShare" inputmode="decimal" value="'+safe(planValue(v.share))+'"'+disabled+'></label><label>Eksisterende investeringer (kr.)<input id="planInvestStart" inputmode="decimal" value="'+safe(planValue(v.start))+'"'+disabled+'></label></div><p class="plan-note">5 % er et redigerbart scenarie, ikke et garanteret afkast. Investeringer kommer efter faste opsparingsposter og før frivillig ekstra kontantopsparing, men må aldrig bruge den reserverede buffer. Afkastet er nominelt, før skat, gebyrer og inflation. Eksisterende investeringer angives manuelt og må ikke også indgå i banksaldoen.</p></div>';
+}
+function planInvestProjection(rows){
+ const v=rows.invest,last=rows.at(-1),full=rows.filter(r=>!r.active);
+ if(!last||last.investClosing===null||full.length!==12||!full.every(r=>Number.isSafeInteger(r.investment)))return [];
+ const schedule=full.map(r=>r.investment),out=[{years:1,value:last.investClosing,paid:last.investContributed,growth:last.investGrowth}];
+ let value=last.investClosing,paid=last.investContributed,growth=last.investGrowth;
+ for(let year=2;year<=20;year++){
+  for(const amount of schedule){const gain=v.mode==="off"?0:planInvestGrowth(value,v.rate);value+=gain+amount;paid+=amount;growth+=gain;}
+  if([5,10,20].includes(year))out.push({years:year,value,paid,growth});
+ }
+ return out;
+}
+function planInvestResults(rows){
+ const v=rows.invest,last=rows.at(-1);
+ if(v.mode==="off"&&v.start===0)return "";
+ const metric=(label,n)=>'<div><small>'+label+'</small><strong class="'+planSigned(n)+'">'+planMoney(n)+'</strong></div>';
+ const projections=planInvestProjection(rows),limited=rows.filter(r=>v.mode==="fixed"&&r.investment!==null&&r.investment<r.investRequested);
+ let h='<div class="card budget-pad"><div class="sectionhead"><h2>Investeringsudvikling</h2><span class="muted">'+safe(new Intl.NumberFormat("da-DK",{maximumFractionDigits:2}).format(v.rate/100))+' % årligt scenarie</span></div><div class="plan-insights">'+metric("Investeringsværdi ved prognosestart",v.start)+metric("Nye investeringer",last.investContributed)+metric("Forventet afkast",last.investGrowth)+metric("Forventet investeringsværdi",last.investClosing)+'</div>';
+ if(limited.length)h+='<p class="negative">I '+limited.length+' perioder er der ikke plads til hele det ønskede investeringsbeløb. Indbetalingen er automatisk reduceret.</p>';
+ if(last.investClosing===null)h+='<p class="muted">Afventer sikkert grundlag for investeringsbidrag.</p>';
+ const data=rows.filter(r=>Number.isSafeInteger(r.investClosing));if(data.length){
+  const max=Math.max(1,v.start,...data.map(r=>Math.max(r.investClosing,v.start+r.investContributed))),x=i=>52+i*680/Math.max(1,rows.length-1),y=n=>20+(max-n)*140/max;
+  const path=key=>{let started=false,d="";for(let i=0;i<rows.length;i++){const r=rows[i],n=key==="value"?r.investClosing:r.investContributed===null?null:v.start+r.investContributed;if(n===null){started=false;continue;}d+=(started?" L":" M")+x(i).toFixed(2)+" "+y(n).toFixed(2);started=true;}return d;};
+  h+='<div class="plan-scroll"><svg class="plan-svg" viewBox="0 0 760 194" role="img" aria-label="Forventet investering og indskud">'+[0,.5,1].map(f=>'<line x1="52" x2="732" y1="'+y(max*f)+'" y2="'+y(max*f)+'" stroke="var(--line)"/><text x="46" y="'+(y(max*f)+4)+'" text-anchor="end" fill="var(--muted)" font-size="10">'+safe(new Intl.NumberFormat("da-DK",{notation:"compact",maximumFractionDigits:1}).format(max*f/100))+'</text>').join("")+'<path d="'+path("paid")+'" stroke="var(--muted)" stroke-dasharray="5 4" stroke-width="2" fill="none"/><path d="'+path("value")+'" stroke="var(--accent)" stroke-width="2.7" fill="none"/>'+rows.map((r,i)=>'<text x="'+x(i)+'" y="185" text-anchor="middle" fill="var(--muted)" font-size="11">'+safe(titleMonth(r.month).split(" ")[0].slice(0,3))+'</text>').join("")+'</svg></div><div class="plan-legend"><span>● Investeringsværdi</span><span>– – Startværdi + nye indskud</span></div>';
+ }
+ if(projections.length)h+='<details class="agreement-detail"><summary class="panel-summary">Langsigtet scenarie · 1–20 år</summary><p class="plan-note">Efter de første 12 fulde perioder gentages samme indbetalingsmønster og afkast. Dette er en illustration, ikke et budget for kommende år.</p>'+projections.map(a=>'<div class="evidence-row"><div><strong>'+a.years+' år</strong><small style="display:block">Nye indskud '+planMoney(a.paid)+' · afkast '+planMoney(a.growth)+'</small></div><strong>'+planMoney(a.value)+'</strong></div>').join("")+'</details>';
+ return h+'<p class="plan-note">Ingen kursgevinster medregnes i disponibel saldo eller kontante opsparingsmål. Afkastet beregnes med effektiv månedlig rente og indskud ved periodeslutning. Markedsværdien kan falde.</p></div>';
+}
+
 function planIncomeEditor(b,p,disabled){
  const sources=planTargets().filter(a=>a.kind==="income"),preset=p.incomePreset||{};
  let h='<div class="preset-section"><div class="sectionhead"><h3>Forventede indtægter</h3><small>Beløb pr. betaling</small></div>';
@@ -430,15 +479,17 @@ function renderPlanning(){
  h+='<div class="preset-section"><div class="sectionhead"><h3>'+ (edit?"Redigér planpost":"Tilføj ekstra post")+'</h3><span class="muted">Ændrer ikke regnskabet</span></div><form id="planEntryForm" class="plan-form"><label>Type<select id="planKind">'+planOptions([["expense","Ekstra udgift"],["income","Ekstra indtægt"],["savings","Ekstra opsparing"],["spending","Forbrugsbudget"],["override","Ændr indtægt fra en måned"]],kind)+'</select></label><label>Fra periode<select id="planMonth">'+planOptions(monthOptions,edit?.month||planSelected)+'</select></label><label id="planNameLabel">Navn<input id="planName" maxlength="100" placeholder="Fx ferie eller lønstigning" value="'+safe(edit?.name||"")+'"></label><label id="planTargetLabel" '+(kind==="override"?"":"hidden")+'>Betalingsaftale<select id="planTarget">'+planOptions([["","Vælg aftale"],...targets],edit?.target||"")+'</select></label><label>Beløb i kr.<input id="planAmount" inputmode="decimal" placeholder="0,00" value="'+safe(planValue(edit?.amount))+'" required></label><label>Gælder<select id="planRepeat">'+planOptions([["once","Kun denne periode"],["repeat","Fra perioden og frem"]],edit?.repeat?"repeat":"once")+'</select></label><div class="plan-actions"><button type="submit" class="primary"'+disabled+'>'+(edit?"Anvend ændring":"Tilføj til scenarie")+'</button>'+(edit?'<button type="button" data-plan-cancel>Annulér</button>':"")+'</div></form><p class="plan-note">Ved ændring af en aftale indtastes det nye fulde beløb. Ekstra poster lægges oveni. Planlagte enkeltposter flyttes ikke til regnskabet, og når en periode bliver aktiv, anvendes kun bankens resterende faste poster og forbrugsbudget.</p></div>';
  const entries=p.entries.slice().sort((a,b)=>a.month.localeCompare(b.month));
  h+='<div class="preset-section"><div class="sectionhead"><h3>Planlagte ændringer</h3><span class="muted">'+entries.length+' poster</span></div>'+(entries.length?entries.map(e=>'<div class="line plan-entry"><div><strong>'+safe(e.name)+'</strong><p class="muted">'+safe(planEntryLabel(e))+' · '+safe(titleMonth(e.month))+(e.repeat?" og frem":"")+(e.month<b.current&&!e.repeat?" · Afsluttet":e.month<=b.current&&e.kind!=="spending"?" · Kun fremtidige perioder":"")+'</p></div><div class="actions"><strong class="money">'+planMoney(e.amount)+'</strong><button data-plan-edit="'+safe(e.id)+'"'+disabled+'>Redigér</button><button class="ghost" data-plan-remove="'+safe(e.id)+'"'+disabled+'>Fjern</button></div></div>').join(""):'<p class="muted">Ingen planlagte ændringer endnu.</p>')+'<div class="plan-actions"><button data-plan-save'+(planBusy?" disabled":"")+'>'+(planConflict.length?"Gem mine ændringer":"Gem / prøv igen")+'</button><button data-plan-reset'+(planBusy?" disabled":"")+'>Hent gemt plan</button><span class="muted" id="planSaveIndicator">'+(planConflict.length?"Samtidig ændring – vælg løsning":planSaving?"Gemmer automatisk…":planDirty?"Afventer automatisk gemning":"Alle ændringer gemt")+'</span></div></div>';
+ h+=planInvestEditor(p,disabled);
  h+=planGoalEditor(rows,disabled);
  h+='<div class="preset-section"><h3>Afprøv et køb</h3>';
  h+='<form id="planPurchaseForm" class="plan-actions"><label for="planPurchase">Hvornår har vi råd til et køb?</label><input id="planPurchase" style="max-width:180px" inputmode="decimal" placeholder="Beløb i kr." required'+disabled+'><button type="submit"'+disabled+'>Beregn</button></form><p class="plan-note">Resultatet vises i prognosen nedenfor.</p>';
  h+='</div></div>';
  h+='<div class="heading plan-result-heading"><div><h1>Resultat af budgetpreset</h1><p class="muted">Automatisk opdaterede prognoser</p></div></div>';
  h+=planAdvice(rows,b,p,disabled);
+ h+=planInvestResults(rows);
  if(!rows.fresh&&(!Number.isSafeInteger(b.balance)||!b.pending||b.spent===null))h+='<div class="card budget-pad"><strong>Prognosens startsaldo er ikke fuldt afstemt</strong><p class="muted">Synkronisér Budget, så saldo, resterende aftaler og bogført forbrug dækker samme periode. Fremtidige poster kan stadig planlægges.</p></div>';
  const missing=[...new Set(rows.flatMap(r=>r.items.filter(a=>a.missing).map(a=>a.id)))];if(missing.length)h+='<p class="negative">'+missing.length+' indtægtskilde(r) mangler et forventet beløb. Angiv beløb i preset ovenfor. Prognosen medregner dem ellers som 0 kr.</p>';
- h+='<div class="card budget-pad"><div class="sectionhead"><h2>Økonomisk udvikling</h2><span class="muted">Prognose · '+(b.cycleMode==="salary"?"Lønperioder":"Kalendermåneder")+'</span></div>'+planChart(rows)+'<div class="plan-scroll"><div class="plan-table"><div class="plan-row muted"><span>Periode</span><span>Startsaldo</span><span>Indtægt</span><span>Udgifter</span><span>Fast opsparing</span><span>Forbrug</span><span>Ekstra opsparing</span><span>Slutsaldo</span><span>Opsparing i alt</span></div>'+rows.map(r=>'<button class="plan-row" data-plan-month="'+safe(r.month)+'" aria-pressed="'+(r.month===planSelected)+'"><span>'+safe(titleMonth(r.month))+(r.active?"*":"")+'</span>'+[r.opening,r.income,r.expense,r.savings,r.spending,r.auto].map(n=>'<span>'+planMoney(n)+'</span>').join("")+'<strong class="'+planSigned(r.closing)+'">'+planMoney(r.closing)+'</strong><strong class="saving">'+planMoney(r.savingsClosing)+'</strong></button>').join("")+'</div></div><p class="plan-note">'+(rows.fresh?"Januar 2027 starter på 0 kr. December er udeladt.":"* Aktiv periode: kun resterende beløb fra banksaldo "+safe(b.asOf||"ukendt dato")+".")+' Næste periodes startsaldo følger den foregående prognose. Negative saldi videreføres.</p></div>';
+ h+='<div class="card budget-pad"><div class="sectionhead"><h2>Økonomisk udvikling</h2><span class="muted">Prognose · '+(b.cycleMode==="salary"?"Lønperioder":"Kalendermåneder")+'</span></div>'+planChart(rows)+'<div class="plan-scroll"><div class="plan-table"><div class="plan-row muted"><span>Periode</span><span>Startsaldo</span><span>Indtægt</span><span>Udgifter</span><span>Fast opsparing</span><span>Forbrug</span><span>Ekstra opsparing</span><span>Investering</span><span>Slutsaldo</span><span>Opsparing i alt</span><span>Investering i alt</span></div>'+rows.map(r=>'<button class="plan-row" data-plan-month="'+safe(r.month)+'" aria-pressed="'+(r.month===planSelected)+'"><span>'+safe(titleMonth(r.month))+(r.active?"*":"")+'</span>'+[r.opening,r.income,r.expense,r.savings,r.spending,r.auto,r.investment].map(n=>'<span>'+planMoney(n)+'</span>').join("")+'<strong class="'+planSigned(r.closing)+'">'+planMoney(r.closing)+'</strong><strong class="saving">'+planMoney(r.savingsClosing)+'</strong><strong class="saving">'+planMoney(r.investClosing)+'</strong></button>').join("")+'</div></div><p class="plan-note">'+(rows.fresh?"Januar 2027 starter på 0 kr. December er udeladt.":"* Aktiv periode: kun resterende beløb fra banksaldo "+safe(b.asOf||"ukendt dato")+".")+' Næste periodes startsaldo følger den foregående prognose. Negative saldi videreføres.</p></div>';
  h+=planDetail(detail,b);
 
  h+=planGoalsHtml(rows,p,disabled);
@@ -487,6 +538,13 @@ function planChange(render=true){planDirty=!planContentEqual(planDraft,planData.
 $("planRefresh").onclick=()=>requestPlanning();
 function planInput(e){
  const t=e.target,id=t.id;if(!planDraft||planBusy)return;
+ if(id==="planInvestMode"){planDraft.investmentMode=t.value;$("planInvestMonthlyLabel").hidden=t.value!=="fixed";$("planInvestShareLabel").hidden=t.value!=="share";planChange(false);return;}
+ const investFields={planInvestRate:"investmentRate",planInvestMonthly:"investmentMonthly",planInvestShare:"investmentShare",planInvestStart:"investmentStart"};
+ if(Object.hasOwn(investFields,id)){
+  planUi[id]=t.value;planPersistUi();
+  const n=id==="planInvestRate"?planPercent(t.value,true):id==="planInvestShare"?planPercent(t.value):planParse(t.value);
+  if(n!==null){planDraft[investFields[id]]=n;planChange(false);}return;
+ }
  if(t.dataset.planIncome!==undefined){
   const key=t.dataset.planIncome,n=planParse(t.value);planUi[id]=t.value;planPersistUi();
   if(n!==null){planDraft.incomePreset={...(planDraft.incomePreset||{}),[key]:n};planChange(false);}
@@ -509,7 +567,7 @@ $("planContent").addEventListener("change",e=>{
  planInput(e);
  if(e.target.dataset.planGoalDate!==undefined&&!planBusy&&planDraft){const id=e.target.dataset.planGoalDate,v=e.target.value;planDraft.goalDates={...(planDraft.goalDates||{})};if(v)planDraft.goalDates[id]=v+"-01";else delete planDraft.goalDates[id];planChange();}
 });
-$("planContent").addEventListener("focusout",e=>{const id=e.target.id;if((["planSpending","planBuffer","planFixed"].includes(id)||e.target.dataset.planIncome!==undefined)&&planParse(e.target.value)!==null){delete planUi[id];planPersistUi();}});
+$("planContent").addEventListener("focusout",e=>{const id=e.target.id;if((["planSpending","planBuffer","planFixed"].includes(id)||e.target.dataset.planIncome!==undefined||["planInvestMonthly","planInvestStart"].includes(id))&&planParse(e.target.value)!==null||id==="planInvestRate"&&planPercent(e.target.value,true)!==null||id==="planInvestShare"&&planPercent(e.target.value)!==null){delete planUi[id];planPersistUi();}});
 window.addEventListener("online",()=>{if(user&&planDirty&&!planConflict.length)planSchedule(0);});
 $("planContent").addEventListener("submit",e=>{
  e.preventDefault();if(planBusy||!planDraft)return;
