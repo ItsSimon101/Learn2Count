@@ -981,6 +981,59 @@ const spendProviders=[
  ["Sundhed & pleje","Matas",/\bmatas\b/],["Bolig & husholdning","IKEA",/\bikea\b/],["Bolig & husholdning","JYSK",/\bjysk\b/],["Bolig & husholdning","Bauhaus",/\bbauhaus\b/],
  ["Rejser","Booking.com",/\bbooking com\b/],["Rejser","Airbnb",/\bairbnb\b/],["Rejser","Ryanair",/\bryanair\b/],["Rejser","SAS",/\bsas (?:air|airlines|scandinavian)\b/]
 ] as const;
+function improvedSpendCategory(row,normalize,providers){
+ // A category-only overlay. Never alter merchant identity, receipts, cash or transfer flags.
+ if(row.category!=="Øvrigt"||row.transfer||row.possibleInternal||row.internalExact||row.sharedBoundary)return row.category;
+ const extra=[
+ ["Dagligvarer",/(?:^| )(?:rema ?1000|rema|netto|lidl|føtex|foetex|fotex|bilka|superbrugsen|dagli ?brugsen|lokalbrugsen|kvickly|365 ?discount|coop ?365|coop ?dk|meny|aldi|min købmand|min kobmand|let køb|let kob|nemlig(?: com)?|l ø g i s m o s e|løgismose|supermarked|supermarket|grønthandler|gronthandler|slagterbutik)(?: |$)/u],
+ ["Restaurant & takeaway",/(?:^| )(?:mcdonalds|mc donalds|mc donald s|burgerking|burger king|sunset boulevard|dominos|domino s|wolt|just ?eat|kfc|max burgers|jagger|gasoline grill|shack|grød|groed|joe (?:and|the) juice|joe juice|espresso house|starbucks|lagkagehuset|em merys|emmerys|ole steen|café|cafe|kaffebar|coffee shop|restaurant|spisested|pizzeria|pizza|sushi|kebab|shawarma|grillbar|take ?away|bageri|bager|isbar|steakhouse|bistro|burgerbar|food court)(?: |$)/u],
+ ["Transport & opladning",/(?:^| )(?:circle ?k|clever|rejsekort|rejsebillet|dsb|dot billetter|dot billet|din offentlige transport|movia|metroselskabet|sydtrafik|midttrafik|fynbus|nordjyllands trafikselskab|flixbus|easy ?park|q ?park|apcoa|parkman|parkzone|parkeringshus|parkering|parking|taxa|taxi|dantaxi|viggo|uber|bolt ride|shell|ingo|f24|q8|uno x|unox|go on|tesla supercharger|ionity|e on drive|monta charge|spirii|ladestation|opladning|bilvask|autovask|dækcenter|daekcenter|thansen|t hansen|au2parts|mekonomen|brobizz|storebælt|storebaelt|øresundsbroen|oresundsbroen)(?: |$)/u],
+ ["Shopping",/(?:^| )(?:zalando|boozt(?:let)?|about you|h m|hm com|hennes mauritz|bestseller|jack jones|jack and jones|selected homme|only sons|vero moda|vila|pieces|zara|uniqlo|weekday|monki|asos|shein|temu|amazon|elgiganten|power dk|power danmark|proshop|computersalg|komplett|av cables|avcables|humac|apple store|sportsmaster|sportmaster|sport 24|intersport|løberen|loberen|spejder sport|friluftsland|skoringen|deichmann|foot locker|nike|adidas|magasin du nord|illum|salling stormagasin|bog og ide|bog ide|saxo com|br legetøj|br legetoj|legekæden|legekaeden|pandora jewellery|pilgrim jewellery|guldsmed|genbrugsbutik|vinted)(?: |$)/u],
+ ["Underholdning",/(?:^| )(?:steam games|steam purchase|steamgames|steampowered|valve software|playstation|xbox|nintendo eshop|epic games|gog com|blizzard entertainment|riot games|roblox|spotify|netflix|disney plus|disneyplus|hbo max|max streaming|viaplay|tv 2 play|tv2 play|youtube premium|apple music|audible|storytel|mofibo|podimo|nordisk film|cinemaxx|vue biograf|biograf|cinema|museum|teater|theatre|koncert|ticketmaster|billetlugen|billetten dk|tivoli|bakkens forlystelser|bonbon land|zoologisk have|bowling|escape room|boulders|klatrehal|klatrecenter|climbing gym|pure ?gym|fitness ?world|sats fitness|loop fitness|crossfit)(?: |$)/u],
+ ["Sundhed & pleje",/(?:^| )(?:matas|apotek(?:et|er|erne)?|apotek online|apopro|webapoteket|pharmacy|tandlæge(?:n|rne)?|tandlaege(?:n|rne)?|tandklinik|tandpleje|frisør(?:en|erne)?|frisor(?:en|erne)?|barbershop|barber shop|lægehus|laegehus|lægeklinik|laegeklinik|fysioterapi|fysioterapeut|kiropraktor|speciallæge|specsavers|louis nielsen|synoptik|profil optik|optiker|smarteyes|nicehair|lookfantastic|lyko|sephora)(?: |$)/u],
+ ["Bolig & husholdning",/(?:^| )(?:ikea|jysk|bauhaus|jem og fix|jem fix|silvan|stark byggemarked|xl byg|harald nyborg|davidsen byggemarked|johannes fog|bygma|biltema|ilva|idemøbler|idemobler|bo concept|boconcept|bolia|sinnerup|kop kande|kop og kande|imerco|bahne|søstrene grene|sostrene grene|plantorama|blomsterbutik|blomsterhandler|byggemarked|vaskeri|møbelbutik|mobelbutik)(?: |$)/u],
+ ["Rejser",/(?:^| )(?:booking com|airbnb|hotels com|expedia|trivago|hostelworld|ryanair|easyjet|norwegian air|sas airline|scandinavian airlines|lufthansa|klm|air france|wizz air|sunweb|spies rejser|tui rejser|apollo rejser|hotel|hostel|flybillet|feriecenter|campingplads)(?: |$)/u],
+ ["Gaver & donationer",/(?:^| )(?:røde kors|rode kors|red barnet|unicef|folkekirkens nødhjælp|folkekirkens nodhjaelp|læger uden grænser|laeger uden graenser|kræftens bekæmpelse|kraeftens bekaempelse|donation|indsamling)(?: |$)/u]
+ ];
+ const matches=t=>{
+  const found=new Set();
+  for(const [cat,,pattern] of providers)if(pattern.test(t))found.add(cat);
+  for(const [cat,pattern] of extra)if(pattern.test(t))found.add(cat);
+  // Very short names such as Normal, SAS and OK are ambiguous in free-form text.
+  return found;
+ };
+ const name=normalize(row.merchant),description=normalize(row.description);
+ // Merchant label takes precedence; conflicting clues in the same source remain unresolved.
+ const direct=matches(name);
+ if(/^(?:normal|normal dk)(?: |$)/u.test(name))direct.add("Shopping");
+ if(direct.size===1)return [...direct][0];
+ if(direct.size>1)return row.category;
+ // Generic bank text must contain a distinct recognized merchant or service term.
+ const evidence=matches(description);
+ return evidence.size===1?[...evidence][0]:row.category;
+}
+
+function applySpendingCategories(rows,state,normalize,providers,privatePurchaseMask,excludedAccountIds,internalKeySet,financingKeys,improvedSpendCategory){
+ const excluded=excludedAccountIds(state),internal=internalKeySet(state),financing=financingKeys(state);
+ return rows.map(r=>{
+  if(excluded.has(r.accountId)||internal.has(r.id)||financing.has(r.id)||privatePurchaseMask(state,r.id)!==null||(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId])return r;
+  const category=improvedSpendCategory(r,normalize,providers);
+  return category===r.category?r:{...r,category,categoryAutoImproved:true};
+ });
+}
+
+function remainingMerchantReview(rows,minor){
+ const groups=new Map();
+ for(const r of rows){
+  if(r.excluded||r.alreadyBudgeted||r.privateMask!=null||r.category!=="Øvrigt"||!Number.isFinite(r.amount))continue;
+  // Export display labels only, not bank descriptions or stable identifiers.
+  const label=String(r.merchant||"Ukendt").normalize("NFKC").replace(/\b\S+@\S+\b/g,"[mail]").replace(/https?:\/\/\S+/gi,"[link]").replace(/\+?\d[\d .-]{4,}\d/g,"[reference]").replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,100)||"Ukendt";
+  const key=label.toLocaleLowerCase("da-DK"),g=groups.get(key)||{merchant:label,count:0,netSpendingCents:0};
+  g.count++;g.netSpendingCents+=minor(r.amount);groups.set(key,g);
+ }
+ return [...groups.values()].sort((a,b)=>Math.abs(b.netSpendingCents)-Math.abs(a.netSpendingCents)||a.merchant.localeCompare(b.merchant,"da"));
+}
+
 function spendMerchant(r:any){
  const p=budgetText(r.party),t=budgetText(r.name),both=p+" "+t;
  for(const [category,name,pattern] of spendProviders)if(pattern.test(both))return {merchant:name,merchantId:hash("merchant:"+budgetText(name)),category};
@@ -1242,7 +1295,8 @@ async function archiveAnalysis(u,state,from,to){
   const batch=await rpc("l2c_spending_get",{p_owner:u,p_from:monthAt(m),p_to:monthAt(Math.min(end,m+11))});
   for(const p of batch||[])blocks.push({...unseal(p.state),month:p.month,updated:p.updated});
  }
- const rows=detectInternal([...new Map(blocks.flatMap(b=>b.rows||[]).map(r=>[r.id,r])).values()]);
+ const raw=detectInternal([...new Map(blocks.flatMap(b=>b.rows||[]).map(r=>[r.id,r])).values()]);
+ const rows=applySpendingCategories(raw,state,budgetText,spendProviders,privatePurchaseMask,excludedAccountIds,internalKeySet,financingKeys,improvedSpendCategory);
  return {rows,blocks};
 }
 function refundMatches(state,rows,ledger){
@@ -1739,7 +1793,7 @@ function periodCashContext(state,archive,ledger,info,today,combined,analysis,ban
 async function spendingAction(u:string,input:any){
  const d=await budgetRead(u),action=input.action,conn=await rpc("l2c_bank_status",{p_owner:u});
  const audit=action==="spend_audit_export";
- if(audit&&(input.confirm!==true||!["current","year"].includes(input.scope)))throw new SafeError(400,"Bekræft omfanget af eksporten.");
+ if(audit&&(input.confirm!==true||!["current","year","merchants"].includes(input.scope)))throw new SafeError(400,"Bekræft omfanget af eksporten.");
  if(audit&&(!conn.connected||!d.state.spendingEnabled))throw new SafeError(409,"Forbind banken og aktivér Forbrug før eksport.");
  if(audit)input={...input,budgetPeriod:true,budgetMonth:null,from:null,to:null,compare:false};
  if(action==="spend_enable"){
@@ -1826,9 +1880,16 @@ async function spendingAction(u:string,input:any){
  const {cashRange,cashBlocks,cashView,cash,reserve,closing,daily,moneyTrace}=periodCashContext(d.state,archive,ledger,info,today,combined,analysis,bank,range,view,b,currentBudget,!!(activePeriod||sameMonth));
  const reconciliation=currentBudget?budgetBalanceBridge(d.state,ledger,rows,cashView,b,cashRange,bank,cashBlocks):null;
  if(audit){
-  const exportFrom=input.scope==="year"?monthAt(monthIndex(today)-11):range.from;
+  const exportFrom=input.scope==="current"?range.from:monthAt(monthIndex(today)-11);
   const history=historicalCash(d.state,archive,ledger,info,today,analysis,bank);
   if((await budgetRead(u)).revision!==d.revision)throw new SafeError(409,"Data blev opdateret under eksporten. Prøv igen.");
+  if(input.scope==="merchants"){
+   const reviewView=spendView(d.state,rows,ledger,{from:exportFrom,to:range.to},analysis);
+   const eligible=reviewView.rows.filter(r=>!r.excluded&&!r.alreadyBudgeted&&r.privateMask==null);
+   const improved=eligible.filter(r=>r.categoryAutoImproved&&!r.attributedRefund);
+   const groups=remainingMerchantReview(eligible,minor);
+   return {schema:"learn2count-merchant-review-v1",currency:"DKK",unit:"integer øre",from:exportFrom,to:range.to,automaticallyImproved:{count:improved.length,cents:improved.reduce((n,r)=>n+minor(r.amount),0)},remaining:{count:groups.reduce((n,g)=>n+g.count,0),cents:groups.reduce((n,g)=>n+g.netSpendingCents,0)},merchants:groups};
+  }
   return auditSnapshot(d.state,archive,ledger,info,range,bank,combined,view,analysis,moneyTrace,cash,closing,rawArchive.blocks,history,exportFrom,minor,privatePurchaseMask,financingKeys,internalKeySet,chooseSavingsAccount,spendCategories,spendProviders);
  }
  const limits=financeSettings(d.state).limits;
