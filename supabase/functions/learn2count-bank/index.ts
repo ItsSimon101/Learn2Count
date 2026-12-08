@@ -1064,7 +1064,7 @@ function autoSingleExpenseLedger(state,archive,ledger,info,minor,monthAt,monthIn
 
 function planningSettings(state){
  const p=state.futurePlanning;
- return {version:Number.isSafeInteger(p?.version)?p.version:0,spending:Number.isSafeInteger(p?.spending)?p.spending:null,entries:Array.isArray(p?.entries)?p.entries:[],strategy:["dynamic","fixed","goals","off"].includes(p?.strategy)?p.strategy:"dynamic",buffer:Number.isSafeInteger(p?.buffer)?p.buffer:300000,fixed:Number.isSafeInteger(p?.fixed)?p.fixed:0,goalDates:p?.goalDates&&typeof p.goalDates==="object"&&!Array.isArray(p.goalDates)?p.goalDates:{},goalOrder:Array.isArray(p?.goalOrder)?p.goalOrder:[]};
+ return {version:Number.isSafeInteger(p?.version)?p.version:0,spending:Number.isSafeInteger(p?.spending)?p.spending:null,entries:Array.isArray(p?.entries)?p.entries:[],strategy:["dynamic","fixed","goals","off"].includes(p?.strategy)?p.strategy:"dynamic",buffer:Number.isSafeInteger(p?.buffer)?p.buffer:300000,fixed:Number.isSafeInteger(p?.fixed)?p.fixed:0,goalDates:p?.goalDates&&typeof p.goalDates==="object"&&!Array.isArray(p.goalDates)?p.goalDates:{},goalOrder:Array.isArray(p?.goalOrder)?p.goalOrder:[],incomePreset:p?.incomePreset&&typeof p.incomePreset==="object"&&!Array.isArray(p.incomePreset)?p.incomePreset:{}};
 }
 function validatePlanning(input,previous,current){
  const validCents=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
@@ -1082,7 +1082,10 @@ function validatePlanning(input,previous,current){
  const strategy=input.strategy??previous.strategy,buffer=input.buffer??previous.buffer,fixed=input.fixed??previous.fixed,dates=input.goalDates??previous.goalDates,order=input.goalOrder??previous.goalOrder;
  if(!["dynamic","fixed","goals","off"].includes(strategy)||!validCents(buffer)||!validCents(fixed)||!dates||typeof dates!=="object"||Array.isArray(dates)||Object.keys(dates).length>30||!Array.isArray(order)||order.length>30||new Set(order).size!==order.length||order.some(id=>!uuid(id)))throw new SafeError(400,"Ugyldig opsparingsstrategi.");
  const goalDates=Object.fromEntries(Object.entries(dates).map(([id,date])=>{if(!uuid(id)||!validMonth(date)||date>"2100-12-01")throw new SafeError(400,"Ugyldig måldato.");return [id,date];}));
- return {version:previous.version+1,spending:input.spending,entries,strategy,buffer,fixed,goalDates,goalOrder:order};
+ const preset=input.incomePreset??previous.incomePreset??{};
+ if(!preset||typeof preset!=="object"||Array.isArray(preset)||Object.keys(preset).length>150)throw new SafeError(400,"Ugyldigt indtægtspreset.");
+ const incomePreset=Object.fromEntries(Object.entries(preset).map(([id,amount])=>{if(!/^[A-Za-z0-9:_-]{1,200}$/.test(id)||["__proto__","constructor","prototype"].includes(id)||id.startsWith("hidden:")||!validCents(amount))throw new SafeError(400,"Ugyldigt indtægtsbeløb.");return [id,amount];}));
+ return {version:previous.version+1,spending:input.spending,entries,strategy,buffer,fixed,goalDates,goalOrder:order,incomePreset};
 }
 function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,privateAgreements,sourceNames){
  const filtered=internalClean(state,ledger),moved=new Set((filtered.ledger.rows||[]).filter(r=>r.fromSpending&&r.confirmed&&r.fingerprint).map(r=>r.fingerprint));
@@ -1092,6 +1095,7 @@ function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,
  // Do not extrapolate partially booked net-income periods as full income.
  n.state.agreements=n.state.agreements.map(a=>a.method==="net"?{...a,samples:a.samples.filter(x=>x.date<current)}:a);
  const name=a=>privateAgreements.has(a.id)?"Privat betalingsaftale":sourceNames[a.id]||a.name;
+ const missingSources=n.state.agreements.filter(a=>a.active&&a.method==="net"&&!a.samples.length&&!privateAgreements.has(a.id));
  const future=Array.from({length:12},(_,i)=>{
   const month=monthAt(monthIndex(current)+i+1),v=unifiedLedger(n.state,n.ledger,month,today,current);
   const items=[],masked=new Map();
@@ -1100,6 +1104,7 @@ function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,
    const sum=masked.get(a.kind)||0;masked.set(a.kind,sum+a.amount);
   }
   for(const a of v.rows)add({id:a.id,name:name(a),kind:a.kind,amount:minor(a.actual??a.expected),cadence:a.cadence},privateAgreements.has(a.id));
+  for(const a of missingSources)if(a.kind==="income"&&!items.some(x=>x.id===a.id))items.push({id:a.id,name:name(a),kind:"income",amount:0,cadence:1,missing:true});
   for(const a of v.manual.filter(r=>!r.matched))add({id:"manual:"+a.id,name:"Manuel budgetpost",kind:a.kind,amount:minor(a.amount),cadence:1},true);
   for(const [kind,amount] of masked)items.push({id:"hidden:"+kind,name:"Øvrige eller private budgetposter",kind,amount,cadence:1,hidden:true});
   return {month,items};
