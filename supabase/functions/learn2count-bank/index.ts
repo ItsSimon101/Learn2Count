@@ -1064,7 +1064,7 @@ function autoSingleExpenseLedger(state,archive,ledger,info,minor,monthAt,monthIn
 
 function planningSettings(state){
  const p=state.futurePlanning;
- return {version:Number.isSafeInteger(p?.version)?p.version:0,spending:Number.isSafeInteger(p?.spending)?p.spending:null,entries:Array.isArray(p?.entries)?p.entries:[]};
+ return {version:Number.isSafeInteger(p?.version)?p.version:0,spending:Number.isSafeInteger(p?.spending)?p.spending:null,entries:Array.isArray(p?.entries)?p.entries:[],strategy:["dynamic","fixed","goals","off"].includes(p?.strategy)?p.strategy:"dynamic",buffer:Number.isSafeInteger(p?.buffer)?p.buffer:300000,fixed:Number.isSafeInteger(p?.fixed)?p.fixed:0,goalDates:p?.goalDates&&typeof p.goalDates==="object"&&!Array.isArray(p.goalDates)?p.goalDates:{},goalOrder:Array.isArray(p?.goalOrder)?p.goalOrder:[]};
 }
 function validatePlanning(input,previous,current){
  const validCents=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
@@ -1079,7 +1079,10 @@ function validatePlanning(input,previous,current){
   ids.add(e.id);
   return {id:e.id,month:e.month,kind:e.kind,amount:e.amount,name:e.name.trim(),repeat:e.repeat,target:e.kind==="override"?e.target:null};
  });
- return {version:previous.version+1,spending:input.spending,entries};
+ const strategy=input.strategy??previous.strategy,buffer=input.buffer??previous.buffer,fixed=input.fixed??previous.fixed,dates=input.goalDates??previous.goalDates,order=input.goalOrder??previous.goalOrder;
+ if(!["dynamic","fixed","goals","off"].includes(strategy)||!validCents(buffer)||!validCents(fixed)||!dates||typeof dates!=="object"||Array.isArray(dates)||Object.keys(dates).length>30||!Array.isArray(order)||order.length>30||new Set(order).size!==order.length||order.some(id=>!uuid(id)))throw new SafeError(400,"Ugyldig opsparingsstrategi.");
+ const goalDates=Object.fromEntries(Object.entries(dates).map(([id,date])=>{if(!uuid(id)||!validMonth(date)||date>"2100-12-01")throw new SafeError(400,"Ugyldig måldato.");return [id,date];}));
+ return {version:previous.version+1,spending:input.spending,entries,strategy,buffer,fixed,goalDates,goalOrder:order};
 }
 function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,privateAgreements,sourceNames){
  const filtered=internalClean(state,ledger),moved=new Set((filtered.ledger.rows||[]).filter(r=>r.fromSpending&&r.confirmed&&r.fingerprint).map(r=>r.fingerprint));
@@ -1105,7 +1108,7 @@ function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,
  const pending=trace?.asOf===split?.asOf&&trace?.actual===available?trace?.pending:null;
  const prior=history.periods.filter(p=>!p.open&&p.complete&&Number.isFinite(p.spending)).sort((a,b)=>a.month.localeCompare(b.month)).slice(-3);
  const suggested=prior.length?Math.max(0,Math.round(prior.reduce((sum,p)=>sum+minor(p.spending),0)/prior.length)):null;
- return {current,asOf:split?.asOf||null,balance:available,pending:pending?{income:pending.income,expense:pending.expense,savings:pending.savings}:null,spent:pending&&Number.isFinite(trace.deducted)?trace.deducted:null,suggestedSpending:suggested,suggestedCount:prior.length,future,missingNet:n.state.agreements.filter(a=>a.active&&a.method==="net"&&!a.samples.length).length,cycleMode:info.mode};
+ return {current,asOf:split?.asOf||null,balance:available,savingsBalance:Number.isFinite(split?.savings)?minor(split.savings):null,goals:financeSettings(state).goals.map(g=>({id:g.id,name:g.name,target:minor(g.target),saved:minor(g.saved)})),pending:pending?{income:pending.income,expense:pending.expense,savings:pending.savings}:null,spent:pending&&Number.isFinite(trace.deducted)?trace.deducted:null,suggestedSpending:suggested,suggestedCount:prior.length,future,missingNet:n.state.agreements.filter(a=>a.active&&a.method==="net"&&!a.samples.length).length,cycleMode:info.mode};
 }
 
 async function unifiedView(u:string,d:any,m:unknown,connected:boolean,includePlanning=false){
