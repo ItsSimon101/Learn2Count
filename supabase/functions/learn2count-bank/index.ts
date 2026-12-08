@@ -1091,8 +1091,14 @@ function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,
  const name=a=>privateAgreements.has(a.id)?"Privat betalingsaftale":sourceNames[a.id]||a.name;
  const future=Array.from({length:12},(_,i)=>{
   const month=monthAt(monthIndex(current)+i+1),v=unifiedLedger(n.state,n.ledger,month,today,current);
-  const items=v.rows.map(a=>({id:a.id,name:name(a),kind:a.kind,amount:minor(a.expected),cadence:a.cadence}));
-  for(const a of v.manual.filter(r=>!r.matched))items.push({id:"manual:"+a.id,name:"Manuel budgetpost",kind:a.kind,amount:minor(a.amount),cadence:1});
+  const items=[],masked=new Map();
+  function add(a,hidden){
+   if(!hidden){items.push(a);return;}
+   const sum=masked.get(a.kind)||0;masked.set(a.kind,sum+a.amount);
+  }
+  for(const a of v.rows)add({id:a.id,name:name(a),kind:a.kind,amount:minor(a.actual??a.expected),cadence:a.cadence},privateAgreements.has(a.id));
+  for(const a of v.manual.filter(r=>!r.matched))add({id:"manual:"+a.id,name:"Manuel budgetpost",kind:a.kind,amount:minor(a.amount),cadence:1},true);
+  for(const [kind,amount] of masked)items.push({id:"hidden:"+kind,name:"Øvrige eller private budgetposter",kind,amount,cadence:1,hidden:true});
   return {month,items};
  });
  const available=Number.isFinite(split?.current)?minor(split.current):null;
