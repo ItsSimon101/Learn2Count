@@ -182,10 +182,26 @@ function budgetToday(){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/
 function monthIndex(d:string){return Number(d.slice(0,4))*12+Number(d.slice(5,7))-1;}
 function monthAt(i:number){return String(Math.floor(i/12)).padStart(4,"0")+"-"+String(i%12+1).padStart(2,"0")+"-01";}
 function budgetText(x:unknown){return String(x||"").normalize("NFKC").toLowerCase().replace(/\b\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\b/g," ").replace(/\b20\d{2}[-/]\d{2}(?:[-/]\d{2})?\b/g," ").replace(/\b(?:januar|februar|marts|april|maj|juni|juli|august|september|oktober|november|december)\b/g," ").replace(/\b\d{5,}\b/g," ").replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/\s+/g," ");}
+// A named insurance direct debit can include several independent contracts.
+// Keep the explicit contract reference only in its hashed identity, not its display name.
+function ifAgreementRef(raw:string){
+ const refs=new Set(Array.from(raw.normalize("NFKC").matchAll(/\b(?:aftale\s*(?:nr\.?|nummer)|aftalenr\.?)\s*[:.\-]?\s*(\d{5,24})(?!\d)/giu),m=>m[1]));
+ return refs.size===1?[...refs][0]:null;
+}
+function ifInsuranceIdentity(raw:string,party:string,accountId:string){
+ const words=budgetText(party+" "+raw);
+ if(!/(?:^| )(?:if skadeforsikring|if skadesforsikring|if forsikring|top ?danmark)(?: |$)/u.test(words))return null;
+ const ref=ifAgreementRef(raw);if(!ref)return null;
+ const id=hash(JSON.stringify([accountId,"out","if-insurance-contract",ref]));
+ return {id,legacyId:id,name:"If Skadeforsikring",card:false,direct:true};
+}
 function budgetIdentity(t:any,r:any,accountHash:string){
  const party=t.credit_debit_indicator==="DBIT"?t.creditor?.name:t.debtor?.name;
  const text=budgetText(r.name),p=budgetText(party);
  const legacyId=hash(JSON.stringify([accountHash,r.amount>0?"in":"out",p,text]));
+ const raw=Array.isArray(t.remittance_information)?t.remittance_information.filter((v:any)=>typeof v==="string").join("\n"):r.name;
+ const insurance=r.amount<0?ifInsuranceIdentity(raw,typeof party==="string"?party:"",hash("spend-account:"+accountHash)):null;
+ if(insurance)return insurance;
  // Recognise the provider, not the changing invoice reference or amount.
  // This is a candidate only; the owner still approves the agreement and interval.
  const hiper=r.amount<0&&/(?:^|\s)hiper(?:\s|$)/.test(p+" "+text);
