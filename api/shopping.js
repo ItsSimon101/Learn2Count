@@ -201,7 +201,10 @@ async function runScheduled(secret,now=new Date(),deps={}){
  const attempt=async fn=>{try{return await fn()}catch(e){return{failed:true,note:e.status?e.message:"Refresh failed."}}};
  try{
   const prej=attempt(()=> (deps.syncKnown||syncKnown)(db));
-  const shelf=shelfRefreshDay(now)?Promise.all(C.stores.map(([store])=>attempt(async()=>({store,...await (deps.syncShelf||syncShelf)(db,store)})))):Promise.resolve([]);
+  const shelf=shelfRefreshDay(now)?(async()=>{
+   if(!deps.syncShelf){try{await syncChains(db)}catch(e){return C.stores.map(([store])=>({store,failed:true,note:e.status?e.message:"Chain list unavailable."}))}}
+   return Promise.all(C.stores.map(([store])=>attempt(async()=>({store,...await (deps.syncShelf||syncShelf)(db,store)}))));
+  })():Promise.resolve([]);
   [result.prej,result.shelf]=await Promise.all([prej,shelf]);
   return result;
  }finally{await rpc("finish",result)}
