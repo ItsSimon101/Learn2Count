@@ -289,6 +289,8 @@ const typeRules=[
  ["Baconpostej",/baconpostej/],
  ["Leverpostej",/leverpostej/],
  ["Pålægssalat",/(?:tun|makrel|kylling|aeg|reje|skinke|italienske?) ?salat/],
+ ["Makrel",/makrel(?:filet|stykker| i tomat| i olie| i sauce|$| )/],
+ ["Tun",/(?:^| )(?:tun|tunfilet|tunfisk|tunboef)(?: |$)/],
  ["Karrysalat",/karry ?salat/],
  ["Sild",/sild(?: |$)|sildebid/],
  ["Fiskefars",/(?:lakse|torske|fiske).*(?:fars)|(?:fars).*(?:laks|torsk|fisk)/],
@@ -374,7 +376,7 @@ function classify(name,brand="",providerCategory=""){
   }
  }
  if(!d)return null;
- if(freshGroups.has(d.label)&&(processed.test(n)||/(drikkevarer|alkohol|kosttilskud|kaeledyr|personlig pleje|slik|konserves|frost)/.test(meta)))return null;
+ if(freshGroups.has(d.label)&&(/makrel|tunfilet|tunfisk|silde|kylling|kattefoder|hundefoder/.test(n)||processed.test(n)||/(drikkevarer|alkohol|kosttilskud|kaeledyr|personlig pleje|slik|konserves|frost)/.test(meta)))return null;
  if(d.label==="Smør"&&/(?:smoerrebroed|smoerkage|smoercookie|smoercreme|smoerkiks)/.test(n))return null;
  let variant=d.label;
  if(d.label==="Smør")variant=/plante|vegansk/.test(n)?"Plantebaseret":/kaergaarden|bakkedal|smoerbar|spreadable/.test(n)?"Smørbar":/usaltet|unsalted/.test(n)?"Usaltet smør":"Smør";

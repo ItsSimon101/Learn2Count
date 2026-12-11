@@ -100,7 +100,7 @@ function renderOffer(r){
  right.append(el("strong",r.offer?"shop-offer":"",kr(r.price)));
  if(r.unitPrice&&r.unit&&!r.conditional)right.append(muted(kr(r.unitPrice)+"/"+r.unit));
  const plus=button("+","shop-add",()=>addOffer(r),"Tilføj "+r.label+" til indkøbsliste");
- plus.disabled=!prefsReady||!r.amount||!r.unit;plus.title=plus.disabled?"Pakkestørrelse eller adgang mangler":"Tilføj "+size(r.amount,r.unit);
+ plus.disabled=!prefsReady||r.classified===false||!r.amount||!r.unit;plus.title=plus.disabled?"Pakkestørrelse eller adgang mangler":"Tilføj "+size(r.amount,r.unit);
  return add(item,left,right,plus);
 }
 function rowSort(a,b){return Number(a.conditional)-Number(b.conditional)||a.variant.localeCompare(b.variant,"da")||((a.unit&&a.unit===b.unit&&a.unitPrice&&b.unitPrice)?a.unitPrice-b.unitPrice:a.price-b.price)||a.name.localeCompare(b.name,"da")}
@@ -110,7 +110,7 @@ function renderGroup(group){
  main.setAttribute("aria-expanded",String(open));const l=el("span","shop-title-wrap");l.append(el("span","shop-group-title",group.label),muted(group.rows.length?group.rows.length+" priser · "+group.category:"Ingen matchende priser"));
  const p=el("span","shop-group-price");const known=group.rows.filter(x=>!x.conditional);if(known.length){p.append(muted("Fra"),el("span","",kr(Math.min(...known.map(x=>x.price)))))}else p.textContent="—";
  main.append(l,p,el("span","shop-caret",open?"⌃":"⌄"));
- const star=button(favorite?"★":"☆","shop-star",()=>toggleFavorite(group.id),favorite?"Fjern favorit":"Tilføj favorit");star.disabled=!prefsReady;star.setAttribute("aria-pressed",String(favorite));head.append(main,star);box.append(head);
+ const star=button(favorite?"★":"☆","shop-star",()=>toggleFavorite(group.id),favorite?"Fjern favorit":"Tilføj favorit");star.disabled=!prefsReady||group.id.startsWith("unknown:");star.setAttribute("aria-pressed",String(favorite));head.append(main,star);box.append(head);
  if(!open)return box;
  if(favorite){
   const bar=el("label","shop-brand-row","Mærkepræference"),sel=el("select");sel.setAttribute("aria-label","Mærkepræference for "+group.label);
@@ -128,7 +128,7 @@ function renderProducts(){
  const groups=new Map();
  for(const r of filtered){if(!groups.has(r.group))groups.set(r.group,{id:r.group,label:r.label,category:r.category,rows:[]});groups.get(r.group).rows.push(r)}
  if(tab==="favorites")for(const id of Object.keys(prefs.favorites)){const d=C.definitions.find(x=>x.id===id);if(!d||groups.has(id)||(cat!=="all"&&d.category!==cat)||(q&&!C.norm(d.label).includes(C.norm(q))))continue;groups.set(id,{...d,rows:[]})}
- const sorted=[...groups.values()].sort((a,b)=>Number(Object.hasOwn(prefs.favorites,b.id))-Number(Object.hasOwn(prefs.favorites,a.id))||a.label.localeCompare(b.label,"da"));
+ const sorted=[...groups.values()].sort((a,b)=>Number(a.id.startsWith("unknown:"))-Number(b.id.startsWith("unknown:"))||Number(Object.hasOwn(prefs.favorites,b.id))-Number(Object.hasOwn(prefs.favorites,a.id))||a.label.localeCompare(b.label,"da"));
  updateMeta(sorted.length);body.replaceChildren();
  if(!sorted.length){
   const empty=el("div","shop-empty");
@@ -244,7 +244,7 @@ async function open(){
  }catch(e){if(isCurrent(g))setStatus(e.message,true)}
  finally{if(g===generation){working=false;render()}}
 }
-for(const cat of [...new Set(C.definitions.map(d=>d.category))].sort((a,b)=>a.localeCompare(b,"da"))){const o=el("option","",cat);o.value=cat;category.append(o)}
+for(const cat of [...new Set([...C.definitions.map(d=>d.category),"Ikke kategoriseret"])].sort((a,b)=>a.localeCompare(b,"da"))){const o=el("option","",cat);o.value=cat;category.append(o)}
 for(const b of tabButtons)b.onclick=()=>{tab=b.dataset.shopTab;limit=60;body.scrollTop=0;setStatus("");render()};
 for(const b of storeButtons)b.onclick=()=>{store=b.dataset.shopStore;limit=60;body.scrollTop=0;render()};
 search.oninput=()=>{if(search.value.trim())priceMode.value="all";else priceMode.value="offers";limit=60;body.scrollTop=0;render()};
