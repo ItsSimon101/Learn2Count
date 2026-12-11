@@ -73,3 +73,8 @@ test("meat fat percentages and sugar-free drinks remain distinct",()=>{
  assert.equal(C.classify("Faxe Kondi Free 1,5 l").variant,"Sukkerfri");
  assert.equal(C.classify("Monster Ultra 500 ml").variant,"Sukkerfri");
 });
+
+test("real Prej import rejects misleading meat, baby food, and drink matches",()=>{
+ const cases=[["Netto Hakket Okse/Gris 8-12%","Hakket okse & gris"],["Netto Hakket Gris og Kalv 8-12%","Hakket kalv & flæsk"],["HK Oksekød 8-12%","Hakket oksekød"],["Arla Koldskål med Tykmælk og Æg 2%","Koldskål"],["Amanda Smørbar Makrelkræs","Fiskepålæg"],["Bornholmer Slagteren Bacon Postej","Baconpostej"],["Vodka & Energidrik Ready to Drink 5%","Alkoholiske shots & likør"],["High5 Energidrikpulver Solbær","Sportsdrikspulver"],["Semper Grød Blåbær Æble","Babymad"],["Goodies Frugtmos med banan, jordbær og æble","Babymad"],["Knorr Fond Du Chef Kylling","Bouillon & fond"],["Rema 1000 Cupnudler Oksekød","Nudler"],["Køkkenhaven Lægge kartofler Gwenne",null],["Coop Kartofler i glas","Kartofler på glas"]];
+ for(const [name,label] of cases)assert.equal(C.classify(name)?.label??null,label,name);
+});

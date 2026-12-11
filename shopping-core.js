@@ -230,13 +230,34 @@ Kæledyr|Hundefoder|hundefoder|hundemad|pedigree
 Kæledyr|Hundegodbidder|hundegodbid
 `;
 // Product type wins over flavour, ingredient and brand. Match whole tokens, not arbitrary prefixes.
-const extraText="Drikkevarer|Alkoholiske shots & likør\nDrikkevarer|Øl\nDrikkevarer|Vin\nDrikkevarer|Spiritus\nDrikkevarer|Sportsdrik\nDrikkevarer|Smoothie\nDrikkevarer|Ingefærshot\nDrikkevarer|Frugtdrik\nPersonlig pleje|Vitaminer & kosttilskud\nPersonlig pleje|Mundskyl\nPersonlig pleje|Lommetørklæder\nPersonlig pleje|Hudpleje\nPersonlig pleje|Hårpleje\nKæledyr|Vådt hundefoder\nKæledyr|Tørt hundefoder\nBrød & pålæg|Croissanter\nBrød & pålæg|Æbleskiver\nBrød & pålæg|Pizza- & tærtedej\nBrød & pålæg|Brødblanding\nBrød & pålæg|Kalkunpålæg\nBrød & pålæg|Pålægssalat\nBrød & pålæg|Baconpostej\nKolonial|Syltede grøntsager\nKolonial|Kød- & melboller\nKolonial|Karrysalat\nKolonial|Tomatketchup\nKolonial|Dåsegrønt\nFrost & færdigretter|Gryderetter\nFrost & færdigretter|Fiskefars\nFrost & færdigretter|Kødboller\nFrost & færdigretter|Frugtdesserter\nFrost & færdigretter|Vegetariske produkter\nSlik & snacks|Snackbarer\nHusholdning|Rengøringsservietter\nKød & fjerkræ|Kalvekød\nKød & fjerkræ|Kalkunbacon\nDrikkevarer|Protein- & mælkedrik\nDrikkevarer|Saft & koncentrat\nDrikkevarer|Cider & ready-to-drink\nDrikkevarer|Gløgg\nMejeri & æg|Proteindessert\nMejeri & æg|Kefir & A38\nMejeri & æg|Plantefløde\nMejeri & æg|Madlavningsjævner\nSlik & snacks|Pålægschokolade\nSlik & snacks|Chokoladeovertrukne snacks\nFisk|Sardiner\nFisk|Torskerogn\nFisk|Rødspætte\nFisk|Sej\nFisk|Ørred\nFisk|Ansjoser\nPersonlig pleje|Tandstikker\nPersonlig pleje|Makeup\nPersonlig pleje|Parfume\nPersonlig pleje|Graviditetstest\nHusholdning|Pletfjerner\nHusholdning|Demineraliseret vand\nHusholdning|Isfjerner\nKolonial|Oliven\nKolonial|Syltede agurker\nKolonial|Pizzatopping\nKolonial|Bagetilbehør\nKød & fjerkræ|Hakket okse & lam\nKød & fjerkræ|Hakket kalkun\nKød & fjerkræ|Nakkefilet\nKød & fjerkræ|Burgerbøffer\nKød & fjerkræ|Kalkunlår\nBrød & pålæg|Kødpølse\nBrød & pålæg|Paté\nBrød & pålæg|Skagensbrød & boller\nFrost & færdigretter|Færdige sandwiches\nFrost & færdigretter|Paneret ost\nFrost & færdigretter|Færdige kødretter\nFrost & færdigretter|Kartoffelrøsti\nFrost & færdigretter|Dessert\nKolonial|Dessertkirsebær";
+const extraText="Drikkevarer|Alkoholiske shots & likør\nDrikkevarer|Øl\nDrikkevarer|Vin\nDrikkevarer|Spiritus\nDrikkevarer|Sportsdrik\nDrikkevarer|Smoothie\nDrikkevarer|Ingefærshot\nDrikkevarer|Frugtdrik\nPersonlig pleje|Vitaminer & kosttilskud\nPersonlig pleje|Mundskyl\nPersonlig pleje|Lommetørklæder\nPersonlig pleje|Hudpleje\nPersonlig pleje|Hårpleje\nKæledyr|Vådt hundefoder\nKæledyr|Tørt hundefoder\nBrød & pålæg|Croissanter\nBrød & pålæg|Æbleskiver\nBrød & pålæg|Pizza- & tærtedej\nBrød & pålæg|Brødblanding\nBrød & pålæg|Kalkunpålæg\nBrød & pålæg|Pålægssalat\nBrød & pålæg|Baconpostej\nKolonial|Syltede grøntsager\nKolonial|Kød- & melboller\nKolonial|Karrysalat\nKolonial|Tomatketchup\nKolonial|Dåsegrønt\nFrost & færdigretter|Gryderetter\nFrost & færdigretter|Fiskefars\nFrost & færdigretter|Kødboller\nFrost & færdigretter|Frugtdesserter\nFrost & færdigretter|Vegetariske produkter\nSlik & snacks|Snackbarer\nHusholdning|Rengøringsservietter\nKød & fjerkræ|Kalvekød\nKød & fjerkræ|Kalkunbacon\nDrikkevarer|Protein- & mælkedrik\nDrikkevarer|Saft & koncentrat\nDrikkevarer|Cider & ready-to-drink\nDrikkevarer|Gløgg\nMejeri & æg|Proteindessert\nMejeri & æg|Kefir & A38\nMejeri & æg|Plantefløde\nMejeri & æg|Madlavningsjævner\nSlik & snacks|Pålægschokolade\nSlik & snacks|Chokoladeovertrukne snacks\nFisk|Sardiner\nFisk|Torskerogn\nFisk|Rødspætte\nFisk|Sej\nFisk|Ørred\nFisk|Ansjoser\nPersonlig pleje|Tandstikker\nPersonlig pleje|Makeup\nPersonlig pleje|Parfume\nPersonlig pleje|Graviditetstest\nHusholdning|Pletfjerner\nHusholdning|Demineraliseret vand\nHusholdning|Isfjerner\nKolonial|Oliven\nKolonial|Syltede agurker\nKolonial|Pizzatopping\nKolonial|Bagetilbehør\nKød & fjerkræ|Hakket okse & lam\nKød & fjerkræ|Hakket kalkun\nKød & fjerkræ|Nakkefilet\nKød & fjerkræ|Burgerbøffer\nKød & fjerkræ|Kalkunlår\nBrød & pålæg|Kødpølse\nBrød & pålæg|Paté\nBrød & pålæg|Skagensbrød & boller\nFrost & færdigretter|Færdige sandwiches\nFrost & færdigretter|Paneret ost\nFrost & færdigretter|Færdige kødretter\nFrost & færdigretter|Kartoffelrøsti\nFrost & færdigretter|Dessert\nKolonial|Dessertkirsebær\nKolonial|Babymad\nKolonial|Kartofler på glas\nFrost & færdigretter|Tilberedte kartofler\nFisk|Fiskepålæg\nDrikkevarer|Sportsdrikspulver\nKød & fjerkræ|Hakket okse & gris\nKød & fjerkræ|Hakket kød med grønt";
 const definitions=(catalogText.trim()+"\n"+extraText).split("\n").map(line=>{const [category,label,...p]=line.split("|");return{category,label,id:norm(label).replace(/ /g,"-"),patterns:p.map(x=>new RegExp("(?:^| )"+x+(x.length>=5?"(?:er|ere|erne|en|et|ene|e|s)?":"")+"(?: |$)"))}});
 const byLabel=new Map(definitions.map(d=>[d.label,d]));
 const brands=["Lurpak","Kærgården","Bakkedal","Arla","Cheasy","Thise","Salling","Puck","Président","Philadelphia","Buko","Pepsi","Coca-Cola","Freeway","Haribo","Merrild","Gevalia","Nescafé","Barilla","Lambi","Lotus","Neutral","Whiskas","Felix","Sheba","Dreamies","Royal Canin","Kitekat"];
 const excluded=n=>/(?:^| )(?:tv|fjernsyn|smartphone|mobiltelefon|skaerm|stoevsuger|sweater|jakke|sko|legetoej|sofa|dyne|lampe|sengetoej|underbukser|pyjamas|stroemper|haandklaede|lagner|grillrist|stegepande|batterier|lego|puslespil|julepynt|julelys|plantepotte|kaffemaskine|minikaffemaskine|toaster|fjernstyret|smartwatch|smart watch|tablet til boern|vaskemaskine|diskokugle|dukke|dukker|legesaet|byggesaet|stuntbil|drone|malebog|aktivitetsbog|malerkuffert|skiundertoej|autostol|bamse|kuffert|flyverdragt|sengesaet|pudebetraek|pyjamassaet|stroempebukser|broedkasse|bueskydningssaet|banesaet|leges a et)(?: |$)/.test(n)||/monster jam|(?:^| )(?:crelando|crivit|parkside|livergy|esmara|playtive|silvercrest|ernesto|livarno)(?: |$)|kaffemaskine|knapcellebatteri|skistroemper|termostoevle|tekstoevle|afska arne blomster|afsk aarne blomster|afska arne|afskaarne blomster|stylinghoved|entreprenoermaskiner|juleglas/.test(n);
 // Ordered by the type of the finished product, not the ingredient it contains.
 const typeRules=[
+ ["Babymad",/semper.*(?:groed|mos)|goodies.*frugtmos|babymad|baby ?groed|frugtmos/],
+ ["Alkoholiske shots & likør",/vodka.*energidrik|energidrik.*vodka/],
+ ["Sportsdrikspulver",/energidrikpulver|(?:high5|nduranz).*pulver/],
+ ["Sportsdrik",/(?:^| )(?:high5|nduranz)(?: |$)/],
+ ["Fiskepålæg",/makrelkraes|makrel ?smoerbar/],
+ ["Koldskål",/koldskaal/],
+ ["Crème fraîche",/(?:^| )fraiche(?: |$)/],
+ ["Kefir & A38",/syrnet maelk|tykmaelk/],
+ ["Baconpostej",/bacon ?postej/],
+ ["Pålægssalat",/kylling.*bacon.*salat|kylling.*salat/],
+ ["Kyllingepålæg",/(?:den groenne slagter|dgs).*kylling/],
+ ["Bouillon & fond",/fond du chef|bouillon|(?:^| )fond(?: |$)/],
+ ["Nudler",/cupnudler|cup nudler/],
+ ["Forårsruller",/spring rolls|foraarsruller/],
+ ["Færdigretter",/dumplings|kebab af|doner kebab/],
+ ["Hakket okse & gris",/(?:hakket|hk).*okse.*(?:gris|svin)/],
+ ["Hakket kalv & flæsk",/(?:hakket|hk).*(?:gris|svin).*kalv/],
+ ["Hakket kød med grønt",/(?:oksekoed|hakket).*groent/],
+ ["Hakket oksekød",/(?:^| )hk oksekoed/],
+ ["Kartofler på glas",/kartofler i glas/],
+ ["Tilberedte kartofler",/brunede kartofler|peka kartofler.*krydder/],
  ["Protein- & mælkedrik",/protein ?(?:drik|milkshake|shake)|milkshake|proteindrik/],
  ["Proteindessert",/protein ?(?:pudding|budding|dessert)/],
  ["Kefir & A38",/kefir|(?:^| )a38(?: |$)/],
@@ -428,7 +449,7 @@ const freshGroups=new Set(["Æbler","Pærer","Bananer","Appelsiner","Mandariner 
 const processed=/(?:juice|smoothie|shot|drik|suppe|sauce|sovs|pure|marmelade|syltet|chokolade|yoghurt|skyr|isvaffel|snack ?bar|protein ?bar|vitamin|godbid|foder|smag|likoer|kage|kiks|slik|broed|pesto|syltetoej|faerdigret|salat med|topping|dressing|(?:^| )te(?: |$))/;
 function classify(name,brand="",providerCategory=""){
  const plain=norm(name),n=plain,meta=norm(providerCategory);
- if(!plain||excluded(plain))return null;
+ if(!plain||excluded(plain)||/laegge ?kartofler/.test(plain))return null;
  let d=null;
  // Resolve specific compounds before general type rules.
  if(/peanutbutter|peanut butter|jordnoeddesmoer/.test(n))d=byLabel.get("Peanutbutter");
