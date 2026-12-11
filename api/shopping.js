@@ -33,6 +33,11 @@ async function cache(db,scope){const a=await db("/rest/v1/l2c_shop_cache?scope=e
 async function save(db,scope,provider,payload,complete,note){
  await db("/rest/v1/l2c_shop_cache?on_conflict=scope",{method:"POST",prefer:"resolution=merge-duplicates,return=minimal",body:{scope,provider,payload,complete,note,updated_at:new Date().toISOString()}});
 }
+async function registerIds(db,rows){
+ const ids=C.prejIds(rows).slice(0,500);if(!ids.length)return;
+ const at=new Date().toISOString();
+ await db("/rest/v1/l2c_shop_product_ids?on_conflict=provider_id",{method:"POST",prefer:"resolution=merge-duplicates,return=minimal",body:ids.map(provider_id=>({provider_id,seen_at:at}))});
+}
 async function upstream(db,provider,requestKey,url){
  const key=process.env[provider==="shelf"?"SHELFATLAS_API_KEY":"PREJ_API_KEY"];
  if(!key)throw sleepError("Datakilden er ikke konfigureret.");
@@ -89,7 +94,7 @@ async function syncPrej(db,store){
    const p=new URLSearchParams({chain:store,on_offer:"1",grocery:"1",exclude_border_trade:"1",limit:"100",page:String(page)});
    const data=await upstream(db,"prej",scope+":"+page,PREJ+"products?"+p);
    if(!Array.isArray(data.products))throw sleepError("Ukendt produktformat.");
-   pages++;rows.push(...data.products.flatMap(C.fromPrej).filter(x=>x.store===store&&x.offer));
+   pages++;const normalized=data.products.flatMap(C.fromPrej);rows.push(...normalized.filter(x=>x.store===store&&x.offer));await registerIds(db,normalized);
    if(data.products.length<100||Number.isFinite(data.total)&&page*100>=data.total){complete=true;break}
   }
   if(!complete)note="Kun en del af tilbuddene er hentet.";
@@ -108,8 +113,26 @@ async function searchPrej(db,q){
   const rows=data.products.flatMap(C.fromPrej);
   const complete=data.products.length<100||Number.isFinite(data.total)&&data.total<=100,note=complete?"":"De første 100 produktresultater er hentet. Præcisér søgningen for flere.";
   await save(db,scope,"prej",rows,complete,note);
+  await registerIds(db,rows);
   return{count:rows.length,complete,note};
  }catch(e){return{count:validPayload(old).length,complete:false,note:e.message||"Søgningen kunne ikke hentes."}}
+}
+async function syncKnown(db){
+ const scope="prej:batch:known",old=await cache(db,scope);
+ if(isToday(old))return{count:validPayload(old).length,complete:old.complete,note:"De kendte priser er allerede opdateret i dag."};
+ const registry=await db("/rest/v1/l2c_shop_product_ids?select=provider_id&order=seen_at.asc,provider_id.asc&limit=500");
+ const ids=(registry||[]).map(x=>String(x.provider_id)).filter(x=>/^\d{1,16}$/.test(x)).slice(0,500);
+ if(!ids.length)return{count:0,complete:false,note:"Ingen kendte varer endnu. Hent tilbud eller søg først."};
+ const data=await upstream(db,"prej","batch:known",PREJ+"products/batch?ids="+encodeURIComponent(ids.join(",")));
+ const products=C.parsePrejBatch(data);
+ if(!products)throw sleepError("Ukendt batchformat fra Prej.",502);
+ const wanted=new Set(ids),rows=products.filter(x=>wanted.has(String(x.id))).flatMap(C.fromPrej).filter(r=>C.active(r));
+ const returned=new Set(products.filter(x=>wanted.has(String(x.id))).map(x=>String(x.id)));
+ const older=validPayload(old).filter(r=>!wanted.has(String(r.id).split(":")[1]));
+ const note=returned.size<ids.length?"Nogle kendte varer blev ikke returneret. Dækningen er delvis.":"";
+ await save(db,scope,"prej",addOld(rows,older),returned.size===ids.length,note);
+ await registerIds(db,rows);
+ return{count:rows.length,products:returned.size,requested:ids.length,complete:returned.size===ids.length,note};
 }
 async function catalogue(db){
  const cutoff=new Date(Date.now()-14*86400000).toISOString();
@@ -126,6 +149,7 @@ module.exports=async function handler(req,res){
   const db=await authenticate(req);
   if(req.method==="GET")return res.status(200).json(await catalogue(db));
   let b=req.body;if(typeof b==="string"){try{b=JSON.parse(b)}catch{b={}}}b=b||{};
+  if(b.action==="batch")return res.status(200).json(await syncKnown(db));
   if(b.action==="chains"){const mapping=await syncChains(db);return res.status(200).json({stores:Object.keys(mapping)})}
   if(b.action==="refresh"&&known.has(b.store)){
    const result=await Promise.all([syncShelf(db,b.store),syncPrej(db,b.store)]);return res.status(200).json({result})

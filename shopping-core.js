@@ -328,5 +328,13 @@ function baskets(list,rows){
  const best=a=>a.filter(x=>x.total!==null).sort((x,y)=>x.total-y.total)[0]||null;
  return{single,bestSingle:needs.length?best(single):null,bestPair:needs.length?best(pair):null};
 }
-return{stores,storeName,storeKey,norm,definitions,classify,pack,parsePack,fromShelf,fromPrej,active,dedupe,matching,baskets,day};
+function prejIds(rows){
+ return [...new Set((rows||[]).map(r=>String(r?.id||"").match(/^prej:(\d{1,16}):/)?.[1]).filter(Boolean))];
+}
+function parsePrejBatch(data){
+ const arr=Array.isArray(data?.products)?data.products:Array.isArray(data?.data)?data.data:Array.isArray(data)?data:null;
+ if(!arr||!arr.every(x=>x&&/^\d{1,16}$/.test(String(x.id))&&Array.isArray(x.prices)))return null;
+ return arr;
+}
+return{stores,storeName,storeKey,norm,definitions,classify,pack,parsePack,fromShelf,fromPrej,active,dedupe,matching,baskets,day,prejIds,parsePrejBatch};
 });

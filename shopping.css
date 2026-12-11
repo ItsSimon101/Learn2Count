@@ -94,3 +94,5 @@
  #shopDialog .shop-list-item .shop-qty{width:57px}
  #shopDialog .shop-search-row button{padding:10px 8px}
 }
+
+#shopDialog #shopKnownRefresh{font-size:11px;padding:4px 6px;white-space:nowrap;margin-left:auto}#shopDialog .shop-meta #shopCount{margin-left:0}@media(max-width:410px){#shopDialog .shop-meta{flex-wrap:wrap;gap:4px}#shopDialog #shopKnownRefresh{margin-left:0}#shopDialog .shop-meta #shopCount{margin-left:auto}}

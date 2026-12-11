@@ -4,6 +4,7 @@
 const C=window.L2CShopping;if(!C)return;
 const by=id=>document.getElementById(id),dialog=by("shopDialog"),shortcut=by("shoppingShortcut");
 if(!dialog||!shortcut)return;
+const knownRefresh=by("shopKnownRefresh");
 const status=by("shopStatus"),search=by("shopSearch"),category=by("shopCategory"),priceMode=by("shopPriceMode"),body=by("shopContent"),filter=by("shopFilter"),count=by("shopCount"),last=by("shopLast"),refresh=by("shopRefresh"),lookup=by("shopLookup"),tabButtons=[...dialog.querySelectorAll("[data-shop-tab]")],storeButtons=[...dialog.querySelectorAll("[data-shop-store]")];
 let store="all",tab="offers",rows=[],catalogueStatus=[],lastUpdated=null,uid=null,prefs={favorites:{},list:[]},expanded=new Set(),working=false,generation=0,limit=60,saveQueue=Promise.resolve(),prefsReady=false;
 const priceFmt=new Intl.NumberFormat("da-DK",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -56,7 +57,7 @@ async function loadCatalogue(g){
  rows=Array.isArray(data.rows)?data.rows:[];catalogueStatus=Array.isArray(data.status)?data.status:[];lastUpdated=data.lastUpdated||null;render();
 }
 function updateButtons(){
- refresh.disabled=working;lookup.disabled=working||search.value.trim().length<2;tabButtons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.shopTab===tab)));
+ refresh.disabled=working;knownRefresh.disabled=working;lookup.disabled=working||search.value.trim().length<2;tabButtons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.shopTab===tab)));
  storeButtons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.shopStore===store)));
  filter.hidden=tab==="list";
  by("shopListTab").textContent="Indkøbsliste"+(prefs.list.filter(x=>!x.checked).length?" ("+prefs.list.filter(x=>!x.checked).length+")":"");
@@ -213,6 +214,17 @@ async function refreshAll(){
  }catch(e){if(isCurrent(g))setStatus(e.message,true)}
  finally{if(g===generation){working=false;updateButtons()}}
 }
+async function refreshKnown(){
+ if(working||!dialog.open)return;working=true;updateButtons();const g=generation;
+ try{
+  setStatus("Opdaterer kendte priser…");
+  const result=await api("batch");
+  if(!isCurrent(g))return;
+  await loadCatalogue(g);
+  if(isCurrent(g))setStatus(result.note||("Opdateret "+result.products+" kendte varer · "+result.count+" priser."));
+ }catch(e){if(isCurrent(g))setStatus(e.message,true)}
+ finally{if(g===generation){working=false;updateButtons()}}
+}
 async function lookupMore(){
  const q=search.value.trim();if(working||q.length<2)return;working=true;updateButtons();const g=generation;
  try{
@@ -238,7 +250,7 @@ for(const b of storeButtons)b.onclick=()=>{store=b.dataset.shopStore;limit=60;bo
 search.oninput=()=>{if(search.value.trim())priceMode.value="all";else priceMode.value="offers";limit=60;body.scrollTop=0;render()};
 search.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();if(!lookup.disabled)lookupMore()}};
 category.onchange=()=>{limit=60;render()};priceMode.onchange=()=>{limit=60;render()};
-refresh.onclick=refreshAll;lookup.onclick=lookupMore;shortcut.onclick=open;by("shopClose").onclick=()=>dialog.close();
+refresh.onclick=refreshAll;knownRefresh.onclick=refreshKnown;lookup.onclick=lookupMore;shortcut.onclick=open;by("shopClose").onclick=()=>dialog.close();
 dialog.addEventListener("close",()=>{++generation;working=false;shortcut.focus()});
 const logout=by("logout");function visibility(){const loggedIn=!logout.hidden;shortcut.hidden=!loggedIn;if(!loggedIn){if(dialog.open)dialog.close();uid=null;prefsReady=false;prefs={favorites:{},list:[]};rows=[];lastUpdated=null;body.replaceChildren()}}
 new MutationObserver(visibility).observe(logout,{attributes:true,attributeFilter:["hidden"]});visibility();
