@@ -138,7 +138,7 @@ async function catalogue(db){
  const cutoff=new Date(Date.now()-14*86400000).toISOString();
  // Fetch store scopes and recent search scopes separately so PostgREST's row cap never hides a store.
  const all=await db("/rest/v1/l2c_shop_cache?scope=neq.shelf%3Achains&updated_at=gte."+encodeURIComponent(cutoff)+"&select=scope,provider,payload,complete,note,updated_at&order=updated_at.desc&limit=250");
- const rows=C.dedupe(all.flatMap(validPayload));
+ const rows=C.dedupe(all.flatMap(validPayload).map(C.recategorize).filter(Boolean));
  const status=all.filter(x=>x.scope.includes(":store:")).map(x=>({scope:x.scope,provider:x.provider,count:validPayload(x).length,complete:x.complete,note:x.note,updated_at:x.updated_at}));
  return{rows,status,lastUpdated:all[0]?.updated_at||null};
 }

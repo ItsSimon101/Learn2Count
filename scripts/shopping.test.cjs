@@ -11,3 +11,39 @@ test("server handler parses",()=>assert.equal(typeof require("../api/shopping.js
 
 test("known Prej IDs are stable and deduplicated across chain observations",()=>{assert.deepEqual(C.prejIds([{id:"prej:42:netto:abc"},{id:"prej:42:rema1000:abc"},{id:"shelf:42"},{id:"prej:100:lidl:abc"},{id:"prej:bad:lidl"}]),["42","100"])});
 test("batch response rejects malformed products and accepts documented array shapes",()=>{const p={id:42,name:"Test",prices:[]};assert.deepEqual(C.parsePrejBatch({products:[p]}),[p]);assert.deepEqual(C.parsePrejBatch({data:[p]}),[p]);assert.equal(C.parsePrejBatch({products:[{id:42}]}),null);assert.equal(C.parsePrejBatch({error:"failed"}),null)});
+
+test("finished product takes precedence over ingredient and flavour",()=>{
+ const cases=[
+ ["Råstoff Jordbær-Rabarber Shot","Alkoholiske shots & likør"],
+ ["Livol Multivitamin Børn Jordbær","Vitaminer & kosttilskud"],
+ ["Innocent Æble & Hindbær Juice","Juice"],
+ ["Nocco Elektrolytdrik Citron Lime","Sportsdrik"],
+ ["Sheba Vådfoder Kylling, Kalkun og And","Vådt kattefoder"],
+ ["Pedigree Godbidder Okse og Ost","Hundegodbidder"],
+ ["Marabou Mælkechokolade","Chokolade"],
+ ["MOZZARELLA TERN","Mozzarella"],
+ ["AVOCADO I TERN","Avocado"],
+ ["SMØRCROISSANT","Croissanter"],
+ ["OKSEKØDSSUPPE","Suppe"],
+ ["Kleenex Lommeletter Balsam","Lommetørklæder"],
+ ["Colgate Plax Cool Mundskyl","Mundskyl"],
+ ["TUBORG SQUASH","Sodavand"],
+ ["Kahlúa Kaffelikør 16%","Alkoholiske shots & likør"],
+ ["COOL BROWNIE IS","Is"],
+ ["ITALIENSK PIZZABUND","Pizza- & tærtedej"],
+ ["ÆBLESKIVER","Æbleskiver"],
+ ["BAYERSKE PØLSER","Pølser"],
+ ["Mou Kød- og melboller","Kød- & melboller"],
+ ["GLUTENFRI KANELSNEGLE","Kage"],
+ ["Kærgården Smørbar Original","Smør"],
+ ["JORDBÆR","Jordbær"],
+ ["PEPSI MAX","Cola Zero"]
+ ];for(const [name,label] of cases)assert.equal(C.classify(name)?.label,label,name);
+});
+test("unknown item remains separate and stale categories are reclassified",()=>{
+ const x=C.recategorize({name:"Råstoff Jordbær-Rabarber Shot",group:"jordbaer",label:"Jordbær",category:"Frugt & grønt"});
+ assert.equal(x.label,"Alkoholiske shots & likør");
+ const y=C.recategorize({name:"Mystery specialty 12",group:"jordbaer"});
+ assert.equal(y.classified,false);assert.equal(y.category,"Ikke kategoriseret");
+ assert.notEqual(y.group,C.recategorize({name:"Different specialty"}).group);
+});

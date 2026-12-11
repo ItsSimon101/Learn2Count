@@ -229,29 +229,172 @@ Kæledyr|Kattegodbidder|kattegodbid|dreamies
 Kæledyr|Hundefoder|hundefoder|hundemad|pedigree
 Kæledyr|Hundegodbidder|hundegodbid
 `;
-const definitions=catalogText.trim().split("\n").map(line=>{const [category,label,...p]=line.split("|");return{category,label,id:norm(label).replace(/ /g,"-"),patterns:p.map(x=>new RegExp("(?:^| )"+x+"[a-z0-9]*(?: |$)"))}});
+// Product type wins over flavour, ingredient and brand. Match whole tokens, not arbitrary prefixes.
+const extraText="Drikkevarer|Alkoholiske shots & likør\nDrikkevarer|Øl\nDrikkevarer|Vin\nDrikkevarer|Spiritus\nDrikkevarer|Sportsdrik\nDrikkevarer|Smoothie\nDrikkevarer|Ingefærshot\nDrikkevarer|Frugtdrik\nPersonlig pleje|Vitaminer & kosttilskud\nPersonlig pleje|Mundskyl\nPersonlig pleje|Lommetørklæder\nPersonlig pleje|Hudpleje\nPersonlig pleje|Hårpleje\nKæledyr|Vådt hundefoder\nKæledyr|Tørt hundefoder\nBrød & pålæg|Croissanter\nBrød & pålæg|Æbleskiver\nBrød & pålæg|Pizza- & tærtedej\nBrød & pålæg|Brødblanding\nBrød & pålæg|Kalkunpålæg\nBrød & pålæg|Pålægssalat\nBrød & pålæg|Baconpostej\nKolonial|Syltede grøntsager\nKolonial|Kød- & melboller\nKolonial|Karrysalat\nKolonial|Tomatketchup\nKolonial|Dåsegrønt\nFrost & færdigretter|Gryderetter\nFrost & færdigretter|Fiskefars\nFrost & færdigretter|Kødboller\nFrost & færdigretter|Frugtdesserter\nFrost & færdigretter|Vegetariske produkter\nSlik & snacks|Snackbarer\nHusholdning|Rengøringsservietter\nKød & fjerkræ|Kalvekød\nKød & fjerkræ|Kalkunbacon";
+const definitions=(catalogText.trim()+"\n"+extraText).split("\n").map(line=>{const [category,label,...p]=line.split("|");return{category,label,id:norm(label).replace(/ /g,"-"),patterns:p.map(x=>new RegExp("(?:^| )"+x+(x.length>=5?"(?:er|ere|erne|en|et|ene|e|s)?":"")+"(?: |$)"))}});
 const byLabel=new Map(definitions.map(d=>[d.label,d]));
-// Specific and processed items are resolved before broad ingredient matches.
-const priority=["Peanutbutter","Smøreost","Kyllingepålæg","Kyllingepølse","Kyllingenuggets","Fiskefrikadeller","Makrel","Tun","Kakaomælk","Kokosmælk","Tomatsauce","Tomatpuré","Hakkede tomater","Suppe","Søde kartofler","Pommes frites","Frossen pizza","Frosne grøntsager","Frosne bær","Kage","Chokoladepålæg","Proteinbarer","Müslibarer","Skyllemiddel","Toiletrens","Svampe & klude","Kattegodbidder","Kattegrus","Vådt kattefoder","Tørt kattefoder","Cola Zero","Energidrik","Lasagneplader","Kaffe","Te"];
-const ordered=[...priority.map(x=>byLabel.get(x)).filter(Boolean),...definitions.filter(d=>!priority.includes(d.label))];
 const brands=["Lurpak","Kærgården","Bakkedal","Arla","Cheasy","Thise","Salling","Puck","Président","Philadelphia","Buko","Pepsi","Coca-Cola","Freeway","Haribo","Merrild","Gevalia","Nescafé","Barilla","Lambi","Lotus","Neutral","Whiskas","Felix","Sheba","Dreamies","Royal Canin","Kitekat"];
-function classify(name,brand=""){
- const n=norm(name+" "+brand),plain=norm(name);
- // Reject unsafe generic matches for non-food and prepared dishes.
- if(/(?:^| )(?:tv|fjernsyn|smartphone|mobiltelefon|skaerm|stoevsuger|sweater|jakke|sko|legetoej|sofa|dyne|lampe|sengetoej)(?: |$)/.test(plain))return null;
- let d=ordered.find(g=>g.patterns.some(p=>p.test(n)));
+const excluded=n=>/(?:^| )(?:tv|fjernsyn|smartphone|mobiltelefon|skaerm|stoevsuger|sweater|jakke|sko|legetoej|sofa|dyne|lampe|sengetoej|underbukser|pyjamas|stroemper|haandklaede|lagner|grillrist|gryde|stegepande|batterier|lego|puslespil|julepynt|julelys|plantepotte)(?: |$)/.test(n);
+// Ordered by the type of the finished product, not the ingredient it contains.
+const typeRules=[
+ ["Kattegodbidder",/katte ?godbid|dreamies|cat treats/],
+ ["Hundegodbidder",/hunde ?godbid|dog treats|pedigree.*godbid|dentastix/],
+ ["Vådt kattefoder",/(?:sheba|felix|whiskas|kitekat|katte|cat).*(?:vaadfoder|wet food|i sauce|i gele)|vaadfoder.*(?:kat|sheba|felix|whiskas)/],
+ ["Tørt kattefoder",/(?:katte|cat).*(?:toerfoder|dry food)|toerfoder.*kat/],
+ ["Vådt hundefoder",/(?:hunde|dog).*(?:vaadfoder|wet food)|vaadfoder.*hund/],
+ ["Tørt hundefoder",/(?:hunde|dog).*(?:toerfoder|dry food)|toerfoder.*hund/],
+ ["Kattegrus",/katte ?grus|katte ?sand/],
+ ["Kattefoder",/katte ?foder|katte ?mad|cat food|(?:^| )(?:sheba|whiskas|felix|kitekat)(?: |$)/],
+ ["Hundefoder",/hunde ?foder|hunde ?mad|dog food|(?:^| )pedigree(?: |$)/],
+ ["Vitaminer & kosttilskud",/multivitamin|kosttilskud|vitaminpille|vitamin tablet|fiskeolie|magnesium|livol|vitamin gummy/],
+ ["Alkoholiske shots & likør",/raastoff|smaa sure|ga jol shots|ga jol shot|kaffelikoer|likoer|kahlua|baileys|(?:^| )shot(?:s)?(?: |$).*(?:%|vodka|alkohol)|(?:vodka|alkohol).*shot/],
+ ["Ingefærshot",/ingefaer.*shot|shot.*ingefaer/],
+ ["Sportsdrik",/elektrolytdrik|sportsdrik|powerade|gatorade|nocco/],
+ ["Smoothie",/smoothie/],
+ ["Energidrik",/energidrik|energy drink|red bull|(?:^| )(?:monster|cult|battery)(?: |$)/],
+ ["Juice",/juice|appelsinmost|aeblemost|frugtmost/],
+ ["Frugtdrik",/frugtdrik|frugt drink|frugtsa f t/],
+ ["Sodavand",/tuborg squash|(?:^| )(?:fanta|sprite|mirinda|schweppes|7 up|sodavand)(?: |$)/],
+ ["Cola Zero",/pepsi max|coca cola zero|cola zero|cola light|freeway zero/],
+ ["Cola",/coca cola|(?:^| )(?:pepsi|cola)(?: |$)/],
+ ["Øl",/pilsner|lager oel|(?:^| )(?:oel|juleoel|hvedeoel|ipa)(?: |$)|carlsberg|tuborg|heineken|hoegaarden/],
+ ["Vin",/roedvin|hvidvin|rosevin|prosecco|champagne|mousserende vin|(?:^| )vin(?: |$)/],
+ ["Spiritus",/vodka|whisky|whiskey|(?:^| )gin(?: |$)|(?:^| )rom(?: |$)|tequila|cognac|akvavit|snaps/],
+ ["Kakaomælk",/kakaomaelk|chokolademaelk|cocio/],
+ ["Kokosmælk",/kokosmaelk/],
+ ["Plantedrik",/havredrik|sojadrik|mandeldrik|risdrik|plantedrik/],
+ ["Is",/(?:^| )is(?: |$)|(?:floede|maelk|vanilje|chokolade|sorbet)is|isvaffel|ispind|islagkage|magnum|ben jerry|creamy cookie dough/],
+ ["Proteinbarer",/protein ?bar|barebells.*bar|barbells.*bar/],
+ ["Müslibarer",/musli ?bar|muesli ?bar|granola ?bar/],
+ ["Snackbarer",/snack ?bar|frugt ?bar/],
+ ["Chokoladepålæg",/nutella|chokoladepaalaeg/],
+ ["Chokolade",/maelk e?chokolade|maelkechokolade|chokolade|marabou|ritter sport|toblerone/],
+ ["Chips",/chips|pringles/],
+ ["Æbleskiver",/aebleskiver/],
+ ["Croissanter",/croissant/],
+ ["Kage",/kanel ?snegl|kanelsnegl|kage|muffin|brownie|mazarin|wienerbroed|donut/],
+ ["Kiks",/kiks|cookies|oreo/],
+ ["Pizza- & tærtedej",/pizza ?bund|pizza ?dej|taerte ?dej|butterdej/],
+ ["Brødblanding",/broed.*melblanding|melblanding.*broed|bageblanding/],
+ ["Boller",/burger ?bolle|rugbroedsbolle|rundstykke|protein ?bolle|(?:^| )boller(?: |$)/],
+ ["Brød",/guleroedsbroed|soedmaelksbroed|hvidloegsbroed|naanbroed|surdejsbroed/],
+ ["Kød- & melboller",/koed og melboller|koedboller og melboller|melboller/],
+ ["Suppe",/suppe(?: |$)|oksekoedssuppe|tomatsuppe|kyllingesuppe|groentsagssuppe/],
+ ["Kattefoder",/kattefoder/],
+ ["Kalkunbacon",/kalkun ?bacon/],
+ ["Kalkunpålæg",/kalkun.*(?:spegepoelse|paalaeg|i skiver)|kalkunspegepoelse/],
+ ["Kyllingepålæg",/kyllinge.*(?:paalaeg|i skiver)|kyllingebryst i skiver/],
+ ["Kyllingepølse",/kyllinge ?poelse/],
+ ["Kyllingenuggets",/kyllinge ?nugget|chicken nuggets/],
+ ["Baconpostej",/baconpostej/],
+ ["Leverpostej",/leverpostej/],
+ ["Pålægssalat",/(?:tun|makrel|kylling|aeg|reje|skinke|italienske?) ?salat/],
+ ["Karrysalat",/karry ?salat/],
+ ["Sild",/sild(?: |$)|sildebid/],
+ ["Fiskefars",/(?:lakse|torske|fiske).*(?:fars)|(?:fars).*(?:laks|torsk|fisk)/],
+ ["Gryderetter",/paprikagryde|gryderet|millionboef|boller i karry|sammenkogt|kalvesticks/],
+ ["Lasagneplader",/lasagne ?plader/],
+ ["Lasagne",/lasagnette|lasagne/],
+ ["Frossen pizza",/pizza(?: |$)/],
+ ["Tomatsauce",/tomatsauce|pastasauce|passata/],
+ ["Tomatpuré",/tomatpure|tomatkoncentrat/],
+ ["Hakkede tomater",/hakkede tomater|flaaede tomater|daasetomat/],
+ ["Syltede grøntsager",/syltede? (?:roedkaal|roedbeder|agurk|loeg)|aspargessnitter|syltede agurker/],
+ ["Frosne grøntsager",/frosne groentsager|groentsagsblanding|wokblanding/],
+ ["Frosne bær",/frosne baer|baerblanding/],
+ ["Pesto",/pesto/],
+ ["Ketchup",/ketchup/],
+ ["Mayonnaise",/mayonnaise|mayonaise|mayo(?: |$)/],
+ ["Sauce",/bearnaise|sauce|sovs/],
+ ["Krydderier",/krydderiblanding|krydderi(?: |$)/],
+ ["Lommetørklæder",/lommeletter|lommetoerklaede|kleenex/],
+ ["Mundskyl",/mundskyl|mundvand|colgate plax|listerine/],
+ ["Rengøringsservietter",/rengoeringsserviet/],
+ ["Shampoo",/shampoo/],
+ ["Balsam",/(?:^| )balsam(?: |$)|conditioner/],
+ ["Hårpleje",/haarkur|haarspray|haargel|haarmaske|haarlak/],
+ ["Hudpleje",/ansigtscreme|bodylotion|haandcreme|solcreme|ansigtsmaske/],
+ ["Vegetarisk fars",/plantefars|vegansk fars|vegetarfars/],
+ ["Vegetariske produkter",/planteboef|vegansk boef|veggie burger|vegetarisk schnitzel|plantebaseret nuggets/],
+ ["Hakket oksekød",/hakket okse(?:koed)?|oksefars/],
+ ["Hakket kalv & flæsk",/hakket kalv.*flaesk|kalv og flaesk|kalv grise/],
+ ["Hakket svinekød",/hakket (?:svin|gris)|svinefars|grisefars/],
+ ["Schnitzel",/schnitz/],
+ ["Kalvekød",/kalve ?culotte|kalvekoed|kalvesteg/],
+ ["Kyllingebryst",/kyllinge ?bryst|kyllinge ?filet|chicken breast/],
+ ["Kyllingelår",/kyllingelaar|underlaar|overlaar|drumsticks/],
+ ["Kyllingevinger",/kyllingevinger/],
+ ["Pølser",/poelser|(?:^| )poelse(?: |$)|medister|frankfurter/],
+ ["Spegepølse",/spegepoelse|salami/],
+ ["Svinemørbrad",/(?:svine|grise)moerbrad/],
+ ["Rugbrød",/rugbroed/],
+ ["Kærnemælk",/kaernemaelk/],
+ ["Skyr",/skyr/],
+ ["Yoghurt",/yoghurt|yogurt|ymer/],
+ ["Smøreost",/smoereost|friskost|philadelphia|buko|cream cheese/],
+ ["Mozzarella",/mozzarella|burrata/],
+ ["Revet ost",/revet ost|pizzaost/],
+ ["Skæreost",/klovborg|riberhus|danbo|havarti|gouda|emmentaler|ost i skiver|skiveost/],
+ ["Smør",/kaergaarden|bakkedal|smoerbar|lurpak|(?:^| )smoer(?: |$)/],
+ ["Mælk",/(?:^| )(?:soedmaelk|letmaelk|minimaelk|skummetmaelk|maelk)(?: |$)/],
+ ["Madlavningsfløde",/cremefine|madlavningsfloede|kaffefloede/],
+ ["Piskefløde",/piskefloede|floede (?:36|38)/],
+ ["Kaffe",/kaffe|kaffekaps|merrild|gevalia|nescafe|l or lungo/],
+ ["Te",/(?:^| )(?:te|tea|lipton)(?: |$)|teposer|urte te|urtete|frugtte/],
+ ["Æg",/(?:^| )(?:aeg|skrabeaeg|frilandsaeg|bur aeg)(?: |$)/],
+ ["Peanutbutter",/peanutbutter|peanut butter|jordnoeddesmoer/],
+ ["Toiletpapir",/toiletpapir|toiletruller/],
+ ["Køkkenrulle",/koekkenrulle/],
+ ["Tandpasta",/tandpasta/],
+ ["Tandbørster",/tandboerste/],
+ ["Opvasketabs",/opvasketabs|opvasketablet/],
+ ["Vaskemiddel",/vaskemiddel|vaskepulver|vaskekapsler/],
+ ["Rengøringsmiddel",/rengoering|universalrens/]
+];
+// Metadata is supporting evidence, not a license to match an ingredient as a product.
+const freshGroups=new Set(["Æbler","Pærer","Bananer","Appelsiner","Mandariner & klementiner","Citroner & lime","Vindruer","Jordbær","Blåbær","Hindbær","Melon","Kiwi","Mango","Ananas","Nektariner & ferskner","Granatæble","Kartofler","Søde kartofler","Gulerødder","Agurk","Cherrytomater","Tomater","Spidskål","Hvidkål","Rødkål","Broccoli","Blomkål","Salat","Spinat","Forårsløg","Rødløg","Hvidløg","Løg","Porre","Peberfrugt","Squash","Aubergine","Champignon","Avocado","Majs","Asparges","Bønner","Ærter","Selleri","Rødbeder","Radiser","Krydderurter"]);
+const processed=/(?:juice|smoothie|shot|drik|suppe|sauce|sovs|pure|marmelade|syltet|chokolade|yoghurt|skyr|isvaffel|snack ?bar|protein ?bar|vitamin|godbid|foder|smag|likoer|kage|kiks|slik|broed|pesto|syltetoej|faerdigret|salat med|topping|dressing|(?:^| )te(?: |$))/;
+function classify(name,brand="",providerCategory=""){
+ const plain=norm(name),n=plain,meta=norm(providerCategory);
+ if(!plain||excluded(plain))return null;
+ let d=null;
+ // Resolve specific compounds before general type rules.
+ if(/peanutbutter|peanut butter|jordnoeddesmoer/.test(n))d=byLabel.get("Peanutbutter");
+ else if(/spegepoelse|salami/.test(n)&&!/kalkun|kylling/.test(n))d=byLabel.get("Spegepølse");
+ else if(/(?:frosne|frossen|frost).*(?:jordbaer|hindbaer|blaabaer|baer)/.test(n))d=byLabel.get("Frosne bær");
+ else if(/(?:frosne|frossen|frost).*(?:broccoli|aerter|spinat|groentsag)/.test(n))d=byLabel.get("Frosne grøntsager");
+ else for(const [label,re] of typeRules){if(re.test(n)){d=byLabel.get(label);break}}
+ if(!d){
+  const found=definitions.filter(g=>g.patterns.some(p=>p.test(n)));
+  // More than one plausible unrelated type is not a safe automatic match.
+  if(found.length===1)d=found[0];
+  else if(found.length>1){
+   const ranked=found.map(g=>({g,n:Math.max(...g.patterns.map(p=>{const m=n.match(p);return m?m[0].trim().length:0}))})).sort((a,b)=>b.n-a.n);
+   if(ranked[0].n>ranked[1].n+2)d=ranked[0].g;
+  }
+ }
  if(!d)return null;
- if(d.label==="Smør"&&/(?:smoerrebroed|smoerkage|smoercookie|smoercreme|smoerkiks)/.test(plain))return null;
- if(d.label==="Tomater"&&/(?:suppe|sauce|makrel|tun|ketchup|juice)/.test(plain))return null;
- if(d.label==="Hakket oksekød"&&/(?:suppe|sauce|lasagne|pizza|faerdigret)/.test(plain))return null;
- if(d.label==="Kyllingebryst"&&/(?:poelse|nugget|salat|paalaeg|i skiver|suppe)/.test(plain))return null;
+ if(freshGroups.has(d.label)&&(processed.test(n)||/(drikkevarer|alkohol|kosttilskud|kaeledyr|personlig pleje|slik|konserves|frost)/.test(meta)))return null;
+ if(d.label==="Smør"&&/(?:smoerrebroed|smoerkage|smoercookie|smoercreme|smoerkiks)/.test(n))return null;
  let variant=d.label;
- if(d.label==="Smør")variant=/kaergaarden|bakkedal|smoerbar|spreadable/.test(n)?"Smørbar":/usaltet|unsalted/.test(n)?"Usaltet smør":/plante|vegansk/.test(n)?"Plantebaseret":"Smør";
+ if(d.label==="Smør")variant=/plante|vegansk/.test(n)?"Plantebaseret":/kaergaarden|bakkedal|smoerbar|spreadable/.test(n)?"Smørbar":/usaltet|unsalted/.test(n)?"Usaltet smør":"Smør";
  if(d.label==="Kyllingebryst")variant=/frost|frossen|frosne/.test(n)?"Frost":/marineret|krydret|tilberedt|stegt/.test(n)?"Tilberedt/marineret":"Fersk";
  if(d.label==="Mælk")variant=/soedmaelk/.test(n)?"Sødmælk":/letmaelk/.test(n)?"Letmælk":/minimaelk/.test(n)?"Minimælk":/skummetmaelk/.test(n)?"Skummetmælk":"Mælk";
+ if(d.label==="Skyr"||d.label==="Yoghurt")variant=/naturel|natural/.test(n)?"Naturel":/vanilje/.test(n)?"Vanilje":/jordbaer/.test(n)?"Jordbær":/hindbaer/.test(n)?"Hindbær":/blaabaer/.test(n)?"Blåbær":d.label;
+ if(d.label==="Bacon"&&/tern/.test(n))variant="Bacon i tern";
+ if(d.label==="Æg")variant=/frilands/.test(n)?"Friland":/skrabe/.test(n)?"Skrabeæg":"Æg";
  if(/laktosefri/.test(n))variant+=" · laktosefri";
- if(/(?:^| )oeko(?:logisk)?(?: |$)/.test(n))variant+=" · øko";
+ if(/(?:^| )(?:oeko(?:logisk)?|organic)(?: |$)/.test(n))variant+=" · øko";
  return{id:d.id,label:d.label,category:d.category,variant};
+}
+function unclassified(name,metadata=""){
+ const n=norm(name);if(!n||excluded(n))return null;
+ // Each uncertain product stands alone; never make unrelated items interchangeable.
+ return{id:"unknown:"+n.slice(0,120),label:String(name).trim().slice(0,120),category:"Ikke kategoriseret",variant:"",classified:false};
+}
+function recategorize(r){
+ const g=classify(r.name,r.brand,r.providerCategory)||unclassified(r.name,r.providerCategory);
+ return g?{...r,group:g.id,label:g.label,category:g.category,variant:g.variant,classified:g.classified!==false}:null;
 }
 const num=v=>{if(v===null||v===undefined||v==="")return null;const n=Number(String(v).replace(",","."));return Number.isFinite(n)&&n>0?n:null};
 const str=(v,max=240)=>typeof v==="string"?v.slice(0,max):"";
@@ -260,15 +403,15 @@ function pack(q,u){const n=num(q),k=unit(u),x=norm(u);if(!n||!k)return null;retu
 function parsePack(text){const s=String(text||"").toLowerCase().trim();if(/\d+\s*[-–]\s*\d+/.test(s))return null;const m=s.match(/(?:^|[^0-9])(?:(\d+)\s*[x×]\s*)?(\d+(?:[.,]\d+)?)\s*(kg|g|gr|ml|cl|dl|l|liter|stk\.?|ruller)(?:$|[^a-zæøå])/i);if(!m)return null;const p=pack(m[2],m[3]);if(!p)return null;p.amount*=Number(m[1]||1);return p}
 const brandOf=(n,b)=>str(b,80)||brands.find(x=>norm(n).startsWith(norm(x)+" ")||norm(n)===norm(x))||"";
 const conditional=n=>/(?:^| )(?:medlem(?:spris)?|klubpris|app pris|med app|plus pris|kun med|[2-9][0-9]? (?:stk )?for)(?: |$)/.test(norm(n));
-function base({id,store,name,brand,price,p,unitPrice,unitKind,offer,start,end,seen,source,previous,regular,multi,condition,barcode,itemKey}){
- const g=classify(name,brand);if(!g||!store||!num(price)||!name)return null;
+function base({id,store,name,brand,price,p,unitPrice,unitKind,offer,start,end,seen,source,previous,regular,multi,condition,barcode,itemKey,providerCategory}){
+ const g=classify(name,brand,providerCategory)||unclassified(name,providerCategory);if(!g||!store||!num(price)||!name)return null;
  const u=unitKind||p?.unit||null;
  let amount=p?.amount||null;
  if(amount&&u&&p.unit!==u)amount=null;
  const up=num(unitPrice)||(amount&&u?price/amount:null);
  // Reject incompatible claimed unit prices for a known pack; prefer arithmetic from known pack.
  const comparable=amount&&u?Math.round(price/amount*100)/100:up;
- return{id:str(id,180),store,name:str(name),brand:brandOf(name,brand),group:g.id,label:g.label,category:g.category,variant:g.variant,price:Math.round(price*100)/100,amount,unit:u,unitPrice:comparable?Math.round(comparable*100)/100:null,offer:!!offer,start:str(start,40),end:str(end,40),seen:str(seen,40),sources:[source],previous:num(previous),regular:num(regular),multi:multi||null,conditional:!!condition||conditional(name)||!!multi,barcode:str(barcode,30),itemKey:str(itemKey,240)};
+ return{id:str(id,180),store,name:str(name),brand:brandOf(name,brand),group:g.id,label:g.label,category:g.category,variant:g.variant,classified:g.classified!==false,providerCategory:str(providerCategory,300),price:Math.round(price*100)/100,amount,unit:u,unitPrice:comparable?Math.round(comparable*100)/100:null,offer:!!offer,start:str(start,40),end:str(end,40),seen:str(seen,40),sources:[source],previous:num(previous),regular:num(regular),multi:multi||null,conditional:!!condition||conditional(name)||!!multi,barcode:str(barcode,30),itemKey:str(itemKey,240)};
 }
 function fromShelf(x,store){
  const name=str(x.rawName),price=num(x.price);
@@ -288,7 +431,7 @@ function fromPrej(x){
   const mb=y.multi_buy&&num(y.multi_buy.quantity)>1&&num(y.multi_buy.price)?{quantity:Number(y.multi_buy.quantity),price:Number(y.multi_buy.price)/100}:null;
   const barcode=Array.isArray(y.chain_gtins)&&y.chain_gtins.length===1?String(y.chain_gtins[0]):"";
   const tag=barcode||norm(name)+"-"+(p?.amount||"");
-  return base({id:"prej:"+x.id+":"+store+":"+tag,store,name,brand:x.brand,price:price/100,p,unitPrice:num(y.unit_price)?Number(y.unit_price)/100:null,unitKind:p?.unit||unit(String(y.unit_price_label||"").split("/").pop()),offer:!!y.is_offer,start:y.offer_starts,end:y.offer_ends,seen:y.last_seen_date,source:"Prej",regular:num(y.regular_price)?Number(y.regular_price)/100:null,multi:mb,condition:conditional(name)||y.source==="flyer"&&!y.offer_ends,barcode});
+  return base({id:"prej:"+x.id+":"+store+":"+tag,store,name,brand:x.brand,price:price/100,p,unitPrice:num(y.unit_price)?Number(y.unit_price)/100:null,unitKind:p?.unit||unit(String(y.unit_price_label||"").split("/").pop()),offer:!!y.is_offer,start:y.offer_starts,end:y.offer_ends,seen:y.last_seen_date,source:"Prej",regular:num(y.regular_price)?Number(y.regular_price)/100:null,multi:mb,condition:conditional(name)||y.source==="flyer"&&!y.offer_ends,barcode,providerCategory:[x.category_name,x.subcategory_name,x.sub_subcategory_name].filter(Boolean).join(" / ")});
  }).filter(Boolean);
 }
 function day(now=new Date()){return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Copenhagen",year:"numeric",month:"2-digit",day:"2-digit"}).format(now)}
@@ -315,7 +458,7 @@ function dedupe(rows,now=new Date()){
 }
 function matching(row,query){const q=norm(query);return !q||q.split(" ").every(word=>norm([row.name,row.brand,row.label,row.variant,row.category].join(" ")).includes(word))}
 function basketMatch(item,r){
- if(!r.amount||!r.unit||r.conditional||!active(r)||r.group!==item.group||r.unit!==item.unit)return null;
+ if(r.classified===false||!r.amount||!r.unit||r.conditional||!active(r)||r.group!==item.group||r.unit!==item.unit)return null;
  if(item.variant&&r.variant!==item.variant)return null;
  if(item.brand&&norm(r.brand)!==norm(item.brand))return null;
  const packs=Math.ceil((item.amount-1e-9)/r.amount);if(!Number.isFinite(packs)||packs<1||packs>100)return null;
@@ -336,5 +479,5 @@ function parsePrejBatch(data){
  if(!arr||!arr.every(x=>x&&/^\d{1,16}$/.test(String(x.id))&&Array.isArray(x.prices)))return null;
  return arr;
 }
-return{stores,storeName,storeKey,norm,definitions,classify,pack,parsePack,fromShelf,fromPrej,active,dedupe,matching,baskets,day,prejIds,parsePrejBatch};
+return{stores,storeName,storeKey,norm,definitions,classify,recategorize,pack,parsePack,fromShelf,fromPrej,active,dedupe,matching,baskets,day,prejIds,parsePrejBatch};
 });
