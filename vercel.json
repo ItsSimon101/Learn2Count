@@ -1,0 +1,4 @@
+{
+  "buildCommand": "node scripts/shopping-probe.cjs",
+  "outputDirectory": "."
+}
