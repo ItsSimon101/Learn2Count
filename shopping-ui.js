@@ -99,6 +99,14 @@ function renderOffer(r){
  left.append(el("span","shop-terms",extra.filter(Boolean).join(" · ")));
  right.append(el("strong",r.offer?"shop-offer":"",kr(r.price)));
  if(r.unitPrice&&r.unit&&!r.conditional)right.append(muted(kr(r.unitPrice)+"/"+r.unit));
+ const evaluation=r.priceEvaluation;
+ if(evaluation&&["excellent","good","normal","high"].includes(evaluation.level)){
+  const pct=evaluation.pct,delta=pct<0?Math.abs(pct)+"% under":pct>0?pct+"% over":"";
+  const tag=el("span","shop-evaluation "+evaluation.level,evaluation.label);
+  tag.title=(delta?delta+" typisk pris · ":"")+"Typisk: "+kr(evaluation.median)+" · "+evaluation.days+" tidligere observationsdage, samme vare og butik.";
+  tag.setAttribute("aria-label",tag.textContent+". "+tag.title);
+  right.append(tag);
+ }
  const plus=button("+","shop-add",()=>addOffer(r),"Tilføj "+r.label+" til indkøbsliste");
  plus.disabled=!prefsReady||r.classified===false||!r.amount||!r.unit;plus.title=plus.disabled?"Pakkestørrelse eller adgang mangler":"Tilføj "+size(r.amount,r.unit);
  return add(item,left,right,plus);

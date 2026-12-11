@@ -78,3 +78,18 @@ test("real Prej import rejects misleading meat, baby food, and drink matches",()
  const cases=[["Netto Hakket Okse/Gris 8-12%","Hakket okse & gris"],["Netto Hakket Gris og Kalv 8-12%","Hakket kalv & flæsk"],["HK Oksekød 8-12%","Hakket oksekød"],["Arla Koldskål med Tykmælk og Æg 2%","Koldskål"],["Amanda Smørbar Makrelkræs","Fiskepålæg"],["Bornholmer Slagteren Bacon Postej","Baconpostej"],["Vodka & Energidrik Ready to Drink 5%","Alkoholiske shots & likør"],["High5 Energidrikpulver Solbær","Sportsdrikspulver"],["Semper Grød Blåbær Æble","Babymad"],["Goodies Frugtmos med banan, jordbær og æble","Babymad"],["Knorr Fond Du Chef Kylling","Bouillon & fond"],["Rema 1000 Cupnudler Oksekød","Nudler"],["Køkkenhaven Lægge kartofler Gwenne",null],["Coop Kartofler i glas","Kartofler på glas"]];
  for(const [name,label] of cases)assert.equal(C.classify(name)?.label??null,label,name);
 });
+
+test("price evaluation uses historical median, not a seller's before-price",()=>{
+ const base={price:10,amount:0.2,unit:"kg",classified:true,conditional:false,regular:50};
+ const h={days:4,median_price:20,first_day:"2026-12-01",last_day:"2026-12-09"};
+ assert.equal(C.evaluatePrice(base,h).level,"excellent");
+ assert.equal(C.evaluatePrice({...base,price:18},h).level,"good");
+ assert.equal(C.evaluatePrice({...base,price:20},h).level,"normal");
+ assert.equal(C.evaluatePrice({...base,price:24},h).level,"high");
+ assert.equal(C.evaluatePrice(base,null),null);
+ assert.equal(C.evaluatePrice(base,{...h,days:2}),null);
+ assert.equal(C.evaluatePrice(base,{...h,last_day:"2026-12-03"}),null);
+ assert.equal(C.evaluatePrice({...base,conditional:true},h),null);
+ assert.equal(C.evaluatePrice({...base,classified:false},h),null);
+ assert.equal(C.evaluatePrice({...base,amount:null},h),null);
+});

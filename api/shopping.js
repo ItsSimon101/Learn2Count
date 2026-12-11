@@ -162,6 +162,17 @@ async function catalogue(db){
   const pages=full.filter(x=>x.scope.split(":")[2]===store);
   if(pages.length){const count=pages.reduce((n,x)=>n+validPayload(x).length,0);status.push({scope:"shelf:store:"+store,provider:"shelf",count,complete:fullComplete.has(store),note:count===0?"Ingen tilbud returneret fra ShelfAtlas.":fullComplete.has(store)?"":"Delvis dækning",updated_at:pages[0].updated_at})}
  }
+ // History is a best-effort enhancement. No provider requests, no additional cache writes on browsing.
+ try{
+  const comparable=rows.filter(r=>r.classified!==false&&!r.conditional&&r.amount&&r.unit);
+  const history=new Map();
+  for(let i=0;i<comparable.length;i+=1000){
+   const keys=comparable.slice(i,i+1000).map(r=>({id:r.id,store:r.store,name:r.name,unit:r.unit,amount:r.amount,classified:r.classified,conditional:r.conditional,category:r.category}));
+   const stats=await db("/rest/v1/rpc/l2c_shop_price_evaluations",{method:"POST",body:{p_rows:keys}});
+   for(const h of stats||[])history.set(h.id,h);
+  }
+  for(const r of rows){const assessment=C.evaluatePrice(r,history.get(r.id));if(assessment)r.priceEvaluation=assessment}
+ }catch(e){console.warn("Shopping price history unavailable");}
  return{rows,status,lastUpdated:all[0]?.updated_at||null};
 }
 module.exports=async function handler(req,res){

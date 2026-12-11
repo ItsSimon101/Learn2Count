@@ -96,3 +96,5 @@
 }
 
 #shopDialog #shopKnownRefresh{font-size:11px;padding:4px 6px;white-space:nowrap;margin-left:auto}#shopDialog .shop-meta #shopCount{margin-left:0}@media(max-width:410px){#shopDialog .shop-meta{flex-wrap:wrap;gap:4px}#shopDialog #shopKnownRefresh{margin-left:0}#shopDialog .shop-meta #shopCount{margin-left:auto}}
+
+#shopDialog .shop-price .shop-evaluation{display:block;font-size:10px;font-weight:600;line-height:1.35;margin-top:3px;white-space:normal;max-width:100px;margin-left:auto}#shopDialog .shop-evaluation.excellent,#shopDialog .shop-evaluation.good{color:var(--positive)}#shopDialog .shop-evaluation.normal{color:var(--muted);font-weight:500}#shopDialog .shop-evaluation.high{color:var(--red)}

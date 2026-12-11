@@ -590,6 +590,16 @@ function dedupe(rows,now=new Date()){
  }
  return out;
 }
+// Compare identical packages against independent historical observations, never a claimed before-price.
+function evaluatePrice(r,h){
+ if(!r||r.conditional||r.classified===false||!r.amount||!r.unit||!h||Number(h.days)<3)return null;
+ const median=Number(h.median_price),current=Number(r.price),first=Date.parse(h.first_day),last=Date.parse(h.last_day);
+ if(!Number.isFinite(median)||median<=0||!Number.isFinite(current)||current<=0||!Number.isFinite(first)||!Number.isFinite(last)||last-first<7*86400000)return null;
+ const pct=Math.round((current/median-1)*100);
+ const level=pct<=-25?"excellent":pct<=-10?"good":pct>=15?"high":"normal";
+ const label=level==="excellent"?"Rigtig god pris":level==="good"?"God pris":level==="high"?"Over typisk pris":"Typisk pris";
+ return{level,label,pct,days:Number(h.days),median:Math.round(median*100)/100,firstDay:h.first_day,lastDay:h.last_day};
+}
 function matching(row,query){const q=norm(query);return !q||q.split(" ").every(word=>norm([row.name,row.brand,row.label,row.variant,row.category].join(" ")).includes(word))}
 function basketMatch(item,r){
  if(r.classified===false||!r.amount||!r.unit||r.conditional||!active(r)||r.group!==item.group||r.unit!==item.unit)return null;
@@ -613,5 +623,5 @@ function parsePrejBatch(data){
  if(!arr||!arr.every(x=>x&&/^\d{1,16}$/.test(String(x.id))&&Array.isArray(x.prices)))return null;
  return arr;
 }
-return{stores,storeName,storeKey,norm,definitions,classify,recategorize,pack,parsePack,fromShelf,fromPrej,active,dedupe,matching,baskets,day,prejIds,parsePrejBatch};
+return{stores,storeName,storeKey,norm,definitions,classify,recategorize,pack,parsePack,fromShelf,fromPrej,active,dedupe,matching,baskets,day,prejIds,parsePrejBatch,evaluatePrice};
 });
