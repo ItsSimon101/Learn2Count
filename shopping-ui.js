@@ -92,7 +92,7 @@ function renderOffer(r){
  if(r.offer)extra.push(r.end?"Til "+dateShort(r.end):"Tilbud · slutdato ukendt");
  else extra.push(r.conditional?"Pris fra avis":"Pris");
  if(r.multi)extra.push(r.multi.quantity+" for "+kr(r.multi.price));
- else if(r.conditional)extra.push("Tjek tilbudsvilkår");
+ else if(r.conditional)extra.push("Tjek tilbudsvilkår / varianter");
  if(r.previous&&r.previous>r.price&&!r.conditional)extra.push("Forrige tilbud "+kr(r.previous));
  else if(r.regular&&r.regular>r.price&&!r.conditional)extra.push("Førpris "+kr(r.regular));
  extra.push(r.sources.join(" + "));
@@ -110,7 +110,7 @@ function renderGroup(group){
  main.setAttribute("aria-expanded",String(open));const l=el("span","shop-title-wrap");l.append(el("span","shop-group-title",group.label),muted(group.rows.length?group.rows.length+" priser · "+group.category:"Ingen matchende priser"));
  const p=el("span","shop-group-price");const known=group.rows.filter(x=>!x.conditional);if(known.length){p.append(muted("Fra"),el("span","",kr(Math.min(...known.map(x=>x.price)))))}else p.textContent="—";
  main.append(l,p,el("span","shop-caret",open?"⌃":"⌄"));
- const star=button(favorite?"★":"☆","shop-star",()=>toggleFavorite(group.id),favorite?"Fjern favorit":"Tilføj favorit");star.disabled=!prefsReady||group.id.startsWith("unknown:");star.setAttribute("aria-pressed",String(favorite));head.append(main,star);box.append(head);
+ const star=button(favorite?"★":"☆","shop-star",()=>toggleFavorite(group.id),favorite?"Fjern favorit":"Tilføj favorit");star.disabled=!prefsReady||group.id.startsWith("unknown:")||group.id.startsWith("mixed:");star.setAttribute("aria-pressed",String(favorite));head.append(main,star);box.append(head);
  if(!open)return box;
  if(favorite){
   const bar=el("label","shop-brand-row","Mærkepræference"),sel=el("select");sel.setAttribute("aria-label","Mærkepræference for "+group.label);
@@ -124,11 +124,11 @@ function renderGroup(group){
 }
 function renderProducts(){
  const q=search.value.trim(),cat=category.value,onlyOffers=priceMode.value==="offers";
- const filtered=rows.filter(r=>C.active(r)&&(store==="all"||r.store===store)&&(!onlyOffers||r.offer)&&(cat==="all"||r.category===cat)&&C.matching(r,q)&&(tab!=="favorites"||Object.hasOwn(prefs.favorites,r.group))&&(tab!=="favorites"||!prefs.favorites[r.group]?.brand||C.norm(prefs.favorites[r.group].brand)===C.norm(r.brand)));
+ const filtered=rows.filter(r=>C.active(r)&&(r.classified!==false||cat==="Ikke kategoriseret"||cat==="Blandede tilbud"||!!q)&&(store==="all"||r.store===store)&&(!onlyOffers||r.offer)&&(cat==="all"||r.category===cat)&&C.matching(r,q)&&(tab!=="favorites"||Object.hasOwn(prefs.favorites,r.group))&&(tab!=="favorites"||!prefs.favorites[r.group]?.brand||C.norm(prefs.favorites[r.group].brand)===C.norm(r.brand)));
  const groups=new Map();
  for(const r of filtered){if(!groups.has(r.group))groups.set(r.group,{id:r.group,label:r.label,category:r.category,rows:[]});groups.get(r.group).rows.push(r)}
  if(tab==="favorites")for(const id of Object.keys(prefs.favorites)){const d=C.definitions.find(x=>x.id===id);if(!d||groups.has(id)||(cat!=="all"&&d.category!==cat)||(q&&!C.norm(d.label).includes(C.norm(q))))continue;groups.set(id,{...d,rows:[]})}
- const sorted=[...groups.values()].sort((a,b)=>Number(a.id.startsWith("unknown:"))-Number(b.id.startsWith("unknown:"))||Number(Object.hasOwn(prefs.favorites,b.id))-Number(Object.hasOwn(prefs.favorites,a.id))||a.label.localeCompare(b.label,"da"));
+ const sorted=[...groups.values()].sort((a,b)=>Number(/^(unknown|mixed):/.test(a.id))-Number(/^(unknown|mixed):/.test(b.id))||Number(Object.hasOwn(prefs.favorites,b.id))-Number(Object.hasOwn(prefs.favorites,a.id))||a.label.localeCompare(b.label,"da"));
  updateMeta(sorted.length);body.replaceChildren();
  if(!sorted.length){
   const empty=el("div","shop-empty");
@@ -244,7 +244,7 @@ async function open(){
  }catch(e){if(isCurrent(g))setStatus(e.message,true)}
  finally{if(g===generation){working=false;render()}}
 }
-for(const cat of [...new Set([...C.definitions.map(d=>d.category),"Ikke kategoriseret"])].sort((a,b)=>a.localeCompare(b,"da"))){const o=el("option","",cat);o.value=cat;category.append(o)}
+for(const cat of [...new Set([...C.definitions.map(d=>d.category),"Ikke kategoriseret","Blandede tilbud"])].sort((a,b)=>a.localeCompare(b,"da"))){const o=el("option","",cat);o.value=cat;category.append(o)}
 for(const b of tabButtons)b.onclick=()=>{tab=b.dataset.shopTab;limit=60;body.scrollTop=0;setStatus("");render()};
 for(const b of storeButtons)b.onclick=()=>{store=b.dataset.shopStore;limit=60;body.scrollTop=0;render()};
 search.oninput=()=>{if(search.value.trim())priceMode.value="all";else priceMode.value="offers";limit=60;body.scrollTop=0;render()};

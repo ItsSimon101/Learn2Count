@@ -47,3 +47,18 @@ test("unknown item remains separate and stale categories are reclassified",()=>{
  assert.equal(y.classified,false);assert.equal(y.category,"Ikke kategoriseret");
  assert.notEqual(y.group,C.recategorize({name:"Different specialty"}).group);
 });
+
+test("new real-catalogue regressions and mixed flyer offers",()=>{
+ const cases=[["Monster Jam Grave Digger Fire and Ice",null],["PHILIPS Toaster",null],["Volo multi minikaffemaskine",null],["Rimmel lasting finish fondation","Makeup"],["Arla Protein Drik Chokolade 0,9%","Protein- & mælkedrik"],["Barebells Proteinmilkshake Jordbær","Protein- & mælkedrik"],["Champagne moussekage","Kage"],["SKAGENSBRØD","Skagensbrød & boller"],["Sardiner i olivenolie","Sardiner"],["Alpro Soya Piskbar","Plantefløde"],["STRYHN’S Julepostej med bacon","Baconpostej"],["Colgate Plast Tandstikker","Tandstikker"],["FRESHONA Broccoli- eller blomkålsris","Frosne grøntsager"],["Ultra all-in-one opvaskekapsler 30 stk.","Opvasketabs"],["Tastino Fuldkornsbaguette med hvidløg","Baguette"],["Cheasy Revet ost m. mozzarella 13% fedt","Revet ost"],["Hakket okse og lam","Hakket okse & lam"],["Faxe Kondi Free","Sodavand"]];
+ for(const [name,label] of cases)assert.equal(C.classify(name)?.label??null,label,name);
+ assert.equal(C.classify("Diamond Hill Chardonnay","","Drikkevarer / Vin")?.label,"Vin");
+ assert.equal(C.classify("Harboe Hindbær 0% Sugar","","Drikkevarer / Sodavand")?.label,"Sodavand");
+ assert.equal(C.recategorize({name:"Lurpak Smør eller smørbar",conditional:false}).conditional,true);
+});
+
+test("mixed product offers cannot distort single-item categories or basket totals",()=>{
+ const r=C.recategorize({name:"Øl eller sodavandsmarked med Pepsi Max",conditional:false});
+ assert.equal(r.category,"Blandede tilbud");assert.equal(r.classified,false);assert.equal(r.conditional,true);
+ const b=C.recategorize({name:"Lurpak Smør eller smørbar",conditional:false});
+ assert.equal(b.label,"Smør");assert.equal(b.conditional,true);
+});
