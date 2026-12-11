@@ -1,0 +1,136 @@
+/* Authenticated, bounded shopping imports. Never forward provider credentials to clients. */
+const C=require("../shopping-core.js");
+const DB="https://xytmvukjbzejqznzmnvb.supabase.co", PUB="sb_publishable_4P1QwyR4fASzDylmmI0j9g_fVURA-XH";
+const SHELF="https://api.shelfatlas.com/api/v1/public/catalog/", PREJ="https://api.prej.app/v1/";
+const utcDay=()=>new Date().toISOString().slice(0,10);
+const known=new Set(C.stores.map(s=>s[0]));
+const sleepError=(message,status=503)=>Object.assign(new Error(message),{status});
+const cleanQuery=q=>String(q??"").trim().replace(/\s+/g," ").slice(0,80);
+async function json(url,opts){
+ const r=await fetch(url,{...opts,redirect:"error",signal:AbortSignal.timeout(12000)});
+ let data;try{data=await r.json()}catch{data=null}
+ return{r,data};
+}
+function database(token){
+ const headers={apikey:PUB,Authorization:"Bearer "+token,"Content-Type":"application/json"};
+ return async function db(path,{method="GET",body,prefer}={}){
+  const {r,data}=await json(DB+path,{method,headers:{...headers,...(prefer?{Prefer:prefer}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})});
+  if(!r.ok)throw sleepError("Shopping-databasen kunne ikke tilgås.",r.status===401?401:503);
+  return data;
+ };
+}
+async function authenticate(req){
+ const a=String(req.headers.authorization||"");
+ if(!/^Bearer [A-Za-z0-9._-]+$/.test(a))throw sleepError("Log ind først.",401);
+ const db=database(a.slice(7));
+ const u=await db("/auth/v1/user");
+ if(!u?.id)throw sleepError("Log ind først.",401);
+ const member=await db("/rest/v1/l2c_shop_members?select=user_id&limit=1");
+ if(!member?.some(m=>m.user_id===u.id))throw sleepError("Indkøb er kun tilgængeligt for den private husstand.",403);
+ return db;
+}
+async function cache(db,scope){const a=await db("/rest/v1/l2c_shop_cache?scope=eq."+encodeURIComponent(scope)+"&select=*");return a?.[0]||null}
+async function save(db,scope,provider,payload,complete,note){
+ await db("/rest/v1/l2c_shop_cache?on_conflict=scope",{method:"POST",prefer:"resolution=merge-duplicates,return=minimal",body:{scope,provider,payload,complete,note,updated_at:new Date().toISOString()}});
+}
+async function upstream(db,provider,requestKey,url){
+ const key=process.env[provider==="shelf"?"SHELFATLAS_API_KEY":"PREJ_API_KEY"];
+ if(!key)throw sleepError("Datakilden er ikke konfigureret.");
+ const reserved=await db("/rest/v1/rpc/l2c_shop_claim",{method:"POST",body:{p_provider:provider,p_request_key:requestKey}});
+ if(reserved!==true)throw sleepError("Allerede hentet i dag eller dagens opdateringsgrænse nået.",429);
+ const {r,data}=await json(url,{headers:{Authorization:"Bearer "+key,Accept:"application/json"}});
+ if(!r.ok||!data)throw sleepError(r.status===429?"Datakildens kvote er nået.":"Datakilden svarer ikke ("+r.status+").",r.status===429?429:502);
+ return data;
+}
+function isToday(row){return row?.updated_at?.slice(0,10)===utcDay()}
+function validPayload(row){return Array.isArray(row?.payload)?row.payload:[]}
+function addOld(rows,old){return [...new Map([...old,...rows].filter(x=>x&&C.active(x)).map(r=>[r.id,r])).values()]}
+async function syncChains(db){
+ const old=await cache(db,"shelf:chains");if(isToday(old))return old.payload;
+ try{
+  const data=await upstream(db,"shelf","chains",SHELF+"chains");
+  const arr=Array.isArray(data.data)?data.data:Array.isArray(data.chains)?data.chains:Array.isArray(data)?data:null;
+  if(!arr)throw sleepError("Ukendt butiksliste.");
+  const mapping={};
+  for(const x of arr){const k=C.storeKey(x.slug||x.chainSlug)||C.storeKey(x.name||x.chainName);if(k&&typeof (x.slug||x.chainSlug)==="string")mapping[k]=x.slug||x.chainSlug}
+  if(!Object.keys(mapping).length)throw sleepError("Ingen understøttede butikker fundet.");
+  await save(db,"shelf:chains","shelf",mapping,true,"");return mapping;
+ }catch(e){if(old?.payload&&Object.keys(old.payload).length)return old.payload;throw e}
+}
+async function syncShelf(db,store){
+ const scope="shelf:store:"+store,old=await cache(db,scope);
+ if(isToday(old))return{provider:"ShelfAtlas",store,count:validPayload(old).length,complete:old.complete,note:old.note};
+ let rows=[],complete=false,note="",pages=0;
+ try{
+  const mapping=await syncChains(db),slug=mapping[store];
+  if(!slug){await save(db,scope,"shelf",[],false,"Butikken er ikke dækket.");return{provider:"ShelfAtlas",store,count:0,complete:false,note:"Butikken er ikke dækket."}}
+  let cursor=null;const limit=store==="fotex"||store==="lidl"?5:store==="rema1000"?3:2;
+  for(let page=1;page<=limit;page++){
+   const p=new URLSearchParams({chain_slug:slug,limit:"200"});if(cursor)p.set("cursor",cursor);
+   const data=await upstream(db,"shelf",scope+":"+page,SHELF+"offers?"+p);
+   if(!Array.isArray(data.data))throw sleepError("Ukendt tilbudsformat.");
+   pages++;rows.push(...data.data.map(x=>C.fromShelf(x,store)).filter(Boolean));
+   cursor=data.pagination?.cursor||null;if(!cursor){complete=true;break}
+  }
+  if(!complete)note="Kun en del af kataloget er hentet.";
+ }catch(e){note=e.message||"Kunne ikke hente tilbud."}
+ if(pages){rows=complete?rows:addOld(rows,validPayload(old));await save(db,scope,"shelf",rows,complete,note)}
+ else rows=validPayload(old);
+ return{provider:"ShelfAtlas",store,count:rows.length,complete,note};
+}
+async function syncPrej(db,store){
+ const scope="prej:store:"+store,old=await cache(db,scope);
+ if(isToday(old))return{provider:"Prej",store,count:validPayload(old).length,complete:old.complete,note:old.note};
+ let rows=[],complete=false,note="",pages=0;
+ try{
+  // 365discount is flyer-only; allocate more pages there. Other chains get one offer page.
+  const limit=store==="365discount"?6:1;
+  for(let page=1;page<=limit;page++){
+   const p=new URLSearchParams({chain:store,on_offer:"1",grocery:"1",exclude_border_trade:"1",limit:"100",page:String(page)});
+   const data=await upstream(db,"prej",scope+":"+page,PREJ+"products?"+p);
+   if(!Array.isArray(data.products))throw sleepError("Ukendt produktformat.");
+   pages++;rows.push(...data.products.flatMap(C.fromPrej).filter(x=>x.store===store&&x.offer));
+   if(data.products.length<100||Number.isFinite(data.total)&&page*100>=data.total){complete=true;break}
+  }
+  if(!complete)note="Kun en del af tilbuddene er hentet.";
+ }catch(e){note=e.message||"Kunne ikke hente tilbud."}
+ if(pages){rows=complete?rows:addOld(rows,validPayload(old));await save(db,scope,"prej",rows,complete,note)}
+ else rows=validPayload(old);
+ return{provider:"Prej",store,count:rows.length,complete,note};
+}
+async function searchPrej(db,q){
+ const scope="prej:search:"+C.norm(q).slice(0,80),old=await cache(db,scope);
+ if(isToday(old))return{count:validPayload(old).length,complete:old.complete,note:old.note};
+ try{
+  const p=new URLSearchParams({q,grocery:"1",exclude_border_trade:"1",limit:"100"});
+  const data=await upstream(db,"prej",scope,PREJ+"products?"+p);
+  if(!Array.isArray(data.products))throw sleepError("Ukendt produktformat.");
+  const rows=data.products.flatMap(C.fromPrej);
+  const complete=data.products.length<100||Number.isFinite(data.total)&&data.total<=100,note=complete?"":"De første 100 produktresultater er hentet. Præcisér søgningen for flere.";
+  await save(db,scope,"prej",rows,complete,note);
+  return{count:rows.length,complete,note};
+ }catch(e){return{count:validPayload(old).length,complete:false,note:e.message||"Søgningen kunne ikke hentes."}}
+}
+async function catalogue(db){
+ const cutoff=new Date(Date.now()-14*86400000).toISOString();
+ // Fetch store scopes and recent search scopes separately so PostgREST's row cap never hides a store.
+ const all=await db("/rest/v1/l2c_shop_cache?scope=neq.shelf%3Achains&updated_at=gte."+encodeURIComponent(cutoff)+"&select=scope,provider,payload,complete,note,updated_at&order=updated_at.desc&limit=250");
+ const rows=C.dedupe(all.flatMap(validPayload));
+ const status=all.filter(x=>x.scope.includes(":store:")).map(x=>({scope:x.scope,provider:x.provider,count:validPayload(x).length,complete:x.complete,note:x.note,updated_at:x.updated_at}));
+ return{rows,status,lastUpdated:all[0]?.updated_at||null};
+}
+module.exports=async function handler(req,res){
+ res.setHeader("Cache-Control","private, no-store");res.setHeader("Vary","Authorization");res.setHeader("X-Content-Type-Options","nosniff");
+ try{
+  if(req.method!=="GET"&&req.method!=="POST"){res.setHeader("Allow","GET, POST");return res.status(405).json({error:"Metoden er ikke understøttet."})}
+  const db=await authenticate(req);
+  if(req.method==="GET")return res.status(200).json(await catalogue(db));
+  let b=req.body;if(typeof b==="string"){try{b=JSON.parse(b)}catch{b={}}}b=b||{};
+  if(b.action==="chains"){const mapping=await syncChains(db);return res.status(200).json({stores:Object.keys(mapping)})}
+  if(b.action==="refresh"&&known.has(b.store)){
+   const result=await Promise.all([syncShelf(db,b.store),syncPrej(db,b.store)]);return res.status(200).json({result})
+  }
+  if(b.action==="search"){const q=cleanQuery(b.query);if(q.length<2||!C.norm(q))return res.status(400).json({error:"Skriv mindst to tegn."});return res.status(200).json(await searchPrej(db,q))}
+  return res.status(400).json({error:"Ukendt handling."});
+ }catch(e){return res.status(e.status||503).json({error:e.status?e.message:"Indkøb kunne ikke hentes. Prøv igen senere."})}
+};

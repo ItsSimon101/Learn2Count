@@ -1,4 +1,8 @@
 {
-  "buildCommand": "node scripts/shopping-probe.cjs",
-  "outputDirectory": "."
+  "buildCommand": "node --test scripts/shopping.test.cjs",
+  "functions": {
+    "api/shopping.js": {
+      "maxDuration": 60
+    }
+  }
 }
