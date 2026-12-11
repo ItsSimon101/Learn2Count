@@ -1321,6 +1321,15 @@ byId("electricityToday").onclick=()=>{selectedDay=0;selectedHour=null;refresh();
 byId("electricityTomorrow").onclick=()=>{selectedDay=1;selectedHour=null;refresh();};
 byId("electricityRefresh").onclick=()=>{if(!inFlight)refresh(true);};
 byId("electricityClose").onclick=()=>dialog.close();
+// Backdrop and padding clicks both target the dialog. Ignore drags that start inside.
+function onBackdrop(event){
+ if(event.target!==dialog)return false;
+ const rect=dialog.getBoundingClientRect();
+ return event.clientX<rect.left||event.clientX>=rect.right||event.clientY<rect.top||event.clientY>=rect.bottom;
+}
+let startedOutside=false;
+dialog.addEventListener("pointerdown",event=>{startedOutside=onBackdrop(event);});
+dialog.addEventListener("click",event=>{if(startedOutside&&onBackdrop(event))dialog.close();});
 shortcut.onclick=()=>{if(dialog.open)return;dialog.showModal();selectedDay=0;selectedHour=null;refresh();timer=setInterval(()=>{if(dialog.open&&!document.hidden&&!inFlight)refresh();},300000);};
 dialog.addEventListener("close",()=>{++generation;++addressGeneration;setAddressBusy(false);showLocation();clearInterval(timer);timer=null;shortcut.focus();});
 document.addEventListener("visibilitychange",()=>{if(dialog.open&&!document.hidden&&!inFlight)refresh();});
