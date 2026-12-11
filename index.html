@@ -806,7 +806,7 @@ let budgetFeedback="";
 function fetchSummary(f){if(!f)return "Synkronisering gennemført.";return f.count+" posteringer hentet"+(f.from?" fra "+f.from.split("-").reverse().join("."):"")+". "+(f.newSuggestions||0)+" nye aftaler, "+(f.newDescriptions||0)+" nye banktekster."+(f.skipped?" "+f.skipped+" posteringer udeladt.":"");}
 async function budgetRequest(action,extra={}){
  if(!user||budgetBusy||spendBusy)return;const uid=user.id,g=++budgetGeneration;budgetBusy=true;
- const isSync=action==="budget_sync",message=isSync?"Henter og analyserer "+(extra.months||12)+" måneders bankhistorik…":action==="budget_status"?"Henter budget…":"Gemmer…";
+ const isSync=action==="budget_sync",message=isSync?"Henter og analyserer "+((extra.months||12)===1?"1 måneds":(extra.months||12)+" måneders")+" bankhistorik…":action==="budget_status"?"Henter budget…":"Gemmer…";
  $("budgetSync").disabled=true;$("budgetMonth").disabled=true;
  $("budgetSync").textContent=isSync?"Henter…":"Synkronisér";
  $("budgetStatus").classList.remove("error");$("budgetStatus").textContent=message;
@@ -814,7 +814,7 @@ async function budgetRequest(action,extra={}){
  let timer;
  try{
   renderBudget();
-  const data=await Promise.race([bankCall(action,{month:budgetFollow?null:budgetMonthValue(),...extra}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Forbindelsen svarede ikke i tide. Prøv igen eller vælg 3 måneder.")),isSync?110000:30000);})]);
+  const data=await Promise.race([bankCall(action,{month:budgetFollow?null:budgetMonthValue(),...extra}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Forbindelsen svarede ikke i tide. Prøv igen eller vælg en kortere periode.")),isSync?110000:30000);})]);
   if(user?.id!==uid||g!==budgetGeneration)return;
   if(!data||!Array.isArray(data.history)||!Array.isArray(data.agreements)||!Array.isArray(data.suggestions))throw Error("Serveren returnerede ikke et gyldigt budget. Prøv at genindlæse siden.");
   budgetData=data;
@@ -1035,7 +1035,7 @@ function renderBudget(){
  el.innerHTML=h;
 }
 $("budgetMonth").onchange=()=>{budgetFollow=false;openBudget();};
-$("budgetSync").onclick=()=>budgetRequest("budget_sync",{months:budgetData?.lastSync?3:12});
+$("budgetSync").onclick=()=>budgetRequest("budget_sync",{months:budgetData?.lastSync?1:12});
 $("budgetContent").onclick=e=>{const b=e.target.closest("button");if(!b||budgetBusy||!budgetData)return;const ds=b.dataset;
  if(ds.balanceSettings!==undefined){setPage("settings");return;}
  if(ds.unmove!==undefined){if(window.confirm("Flyt udgiften tilbage til Forbrug?")){spendData=null;return budgetRequest("budget_unmove",{id:ds.unmove});}return;}
@@ -1108,7 +1108,7 @@ async function spendRequest(action="spend_status",extra={}){
  try{
   const result=await Promise.race([(async()=>{
    if(action==="spend_enable"){await bankCall("spend_enable");if(!active())return null;spendData={enabled:true,connected:true,rows:[],categories:[],coverage:[]};const b=await bankCall("budget_sync",{month:budgetMonthValue(),months:12});if(active())budgetData=b;}
-   else if(action==="spend_sync"){const b=await bankCall("budget_sync",{month:budgetMonthValue(),months:extra.months||3});if(active())budgetData=b;}
+   else if(action==="spend_sync"){const b=await bankCall("budget_sync",{month:budgetMonthValue(),months:extra.months||1});if(active())budgetData=b;}
    else if(action==="spend_move"||action==="spend_category"||action==="spend_privacy"||action==="spend_disable")return await bankCall(action,{...spendRange(),...extra});
    if(!active())return null;return await bankCall("spend_status",spendRange());
   })(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Banken svarer ikke i tide. Prøv igen eller vælg en kortere historik.")),action==="spend_enable"||action==="spend_sync"?120000:30000);})]);
@@ -1230,7 +1230,7 @@ function renderSpendList(){const el=$("spendList");if(!el||!spendData)return;con
  else{const groups=sortSpendGroups(spendGroupRows(rows,spendGroup));const max=Math.max(1,...groups.filter(g=>!g.private).map(g=>Math.abs(g.amount)));h+=groups.map(g=>spendGroupHtml(g,max,spendGroup==="category")).join("");}
  el.innerHTML=h;
 }
-$("spendSync").onclick=()=>spendRequest("spend_sync",{months:3});
+$("spendSync").onclick=()=>spendRequest("spend_sync",{months:1});
 $("spendContent").onclick=e=>{const b=e.target.closest("button");if(!b||spendBusy||budgetBusy)return;const ds=b.dataset;
  if(ds.compareKey!==undefined){selectSpendingComparison(ds.compareKey);return;}
  if(ds.balanceSettings!==undefined){setPage("settings");return;}
