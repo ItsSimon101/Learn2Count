@@ -1,5 +1,5 @@
 {
-  "buildCommand": "node --check shopping-ui.js && node --test scripts/shopping.test.cjs",
+  "buildCommand": "node --check shopping-ui.js && node --test scripts/shopping.test.cjs && node scripts/shopping-food-foundation.cjs",
   "functions": {
     "api/shopping.js": {
       "maxDuration": 60

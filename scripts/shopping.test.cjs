@@ -66,3 +66,10 @@ test("mixed product offers cannot distort single-item categories or basket total
 test("ShelfAtlas product identity survives normalization",()=>{
  const r=C.fromShelf({id:"abc",productId:"12345678-1234-1234-1234-123456789012",rawName:"Lurpak Smørbar",price:"10.00",validTo:"2027-01-01",itemKey:"lurpak|200g",unitPriceUnit:"kg"},"netto");assert.equal(r.shelfProductId,"12345678-1234-1234-1234-123456789012");
 });
+
+test("meat fat percentages and sugar-free drinks remain distinct",()=>{
+ assert.notEqual(C.classify("Hakket oksekød 4-7%").variant,C.classify("Hakket oksekød 8-12%").variant);
+ assert.match(C.classify("Hakket oksekød 4-7%").variant,/4–7% fedt/);
+ assert.equal(C.classify("Faxe Kondi Free 1,5 l").variant,"Sukkerfri");
+ assert.equal(C.classify("Monster Ultra 500 ml").variant,"Sukkerfri");
+});

@@ -320,7 +320,7 @@ const typeRules=[
  ["Ingefærshot",/ingefaer.*shot|shot.*ingefaer/],
  ["Sportsdrik",/elektrolytdrik|sportsdrik|powerade|gatorade|nocco/],
  ["Smoothie",/smoothie/],
- ["Energidrik",/energidrik|energy drink|red bull|(?:^| )(?:monster|cult|battery)(?: |$)/],
+ ["Energidrik",/energidrik|energy drink|red bull|(?:^| )(?:monster|cult|battery|booster|state energy)(?: |$)/],
  ["Juice",/juice|appelsinmost|aeblemost|frugtmost/],
  ["Frugtdrik",/frugtdrik|frugt drink|frugtsa f t/],
  ["Sodavand",/tuborg squash|(?:^| )(?:fanta|sprite|mirinda|schweppes|7 up|sodavand)(?: |$)/],
@@ -466,6 +466,18 @@ function classify(name,brand="",providerCategory=""){
  if(d.label==="Mælk")variant=/soedmaelk/.test(n)?"Sødmælk":/letmaelk/.test(n)?"Letmælk":/minimaelk/.test(n)?"Minimælk":/skummetmaelk/.test(n)?"Skummetmælk":"Mælk";
  if(d.label==="Skyr"||d.label==="Yoghurt")variant=/naturel|natural/.test(n)?"Naturel":/vanilje/.test(n)?"Vanilje":/jordbaer/.test(n)?"Jordbær":/hindbaer/.test(n)?"Hindbær":/blaabaer/.test(n)?"Blåbær":d.label;
  if(d.label==="Bacon"&&/tern/.test(n))variant="Bacon i tern";
+ if(d.category==="Kød & fjerkræ"){
+  const raw=String(name).toLowerCase(),fat=raw.match(/(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*%/);
+  if(/^Hakket/.test(d.label)&&fat&&Number(fat[1])<=35&&(!fat[2]||Number(fat[2])<=35))variant+=" · "+fat[1]+(fat[2]?"–"+fat[2]:"")+"% fedt";
+  if(d.label!=="Kyllingebryst"){
+   if(/frost|frossen|frosne/.test(n))variant+=" · Frost";
+   else if(/marineret|krydret|tilberedt|stegt|paneret/.test(n))variant+=" · Tilberedt/marineret";
+  }
+ }
+ if(["Energidrik","Sodavand","Cola","Cola Zero"].includes(d.label)){
+  const sugar=/sukkerfri|uden sukker|no sugar|zero|pepsi max|faxe kondi free|ultra(?: |$)|(?:^| )free(?: |$)|0 kalorier/.test(n);
+  variant=d.label==="Cola Zero"||sugar?"Sukkerfri":/original|classic|regular/.test(n)?"Original":"Ikke angivet";
+ }
  if(d.label==="Laks")variant=/roeg|gravad/.test(n)?"Røget/gravad":/frost|frossen/.test(n)?"Frost":"Fersk";
  if(freshGroups.has(d.label)&&/(?:^| )freshona(?: |$)|frossen|frosne|frost/.test(n))variant="Frost";
  if(/(?:^| )eller(?: |$)|flere varianter|udvalgte varianter/.test(n))variant+=" · Flere varianter";
