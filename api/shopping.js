@@ -175,6 +175,37 @@ async function catalogue(db){
  }catch(e){console.warn("Shopping price history unavailable");}
  return{rows,status,lastUpdated:all[0]?.updated_at||null};
 }
+// Scheduled worker gets only narrowly scoped shopping access, never a service-role key.
+function schedulerDatabase(secret){
+ const rpc=async (op,data={})=>{
+  const {r,data:result}=await json(DB+"/rest/v1/rpc/l2c_shop_scheduler",{method:"POST",headers:{apikey:PUB,"Content-Type":"application/json"},body:JSON.stringify({p_token:secret,p_op:op,p_data:data})});
+  if(!r.ok)throw sleepError("Scheduled shopping database operation failed.",503);
+  return result;
+ };
+ const db=async(path,{method="GET",body}={})=>{
+  if(path==="/rest/v1/rpc/l2c_shop_claim")return rpc("claim",{provider:body.p_provider,request_key:body.p_request_key});
+  if(path.startsWith("/rest/v1/l2c_shop_cache?scope=eq."))return rpc("cache",{scope:decodeURIComponent(path.split("scope=eq.")[1].split("&")[0])});
+  if(path.startsWith("/rest/v1/l2c_shop_cache?on_conflict=")&&method==="POST")return rpc("save",body);
+  if(path.startsWith("/rest/v1/l2c_shop_product_ids?select="))return rpc("ids");
+  // Batch refresh does not discover new product IDs. Leave their ordering intact.
+  if(path.startsWith("/rest/v1/l2c_shop_product_ids?on_conflict=")&&method==="POST")return null;
+  throw sleepError("Unsupported scheduled database operation.",403);
+ };
+ return {rpc,db};
+}
+function shelfRefreshDay(now=new Date()){return [0,4].includes(now.getUTCDay());}
+async function runScheduled(secret,now=new Date(),deps={}){
+ const {rpc,db}=deps.database||schedulerDatabase(secret);
+ if(!await rpc("start"))return{skipped:true,note:"Already started today."};
+ const result={prej:null,shelf:[]};
+ const attempt=async fn=>{try{return await fn()}catch(e){return{failed:true,note:e.status?e.message:"Refresh failed."}}};
+ try{
+  const prej=attempt(()=> (deps.syncKnown||syncKnown)(db));
+  const shelf=shelfRefreshDay(now)?Promise.all(C.stores.map(([store])=>attempt(async()=>({store,...await (deps.syncShelf||syncShelf)(db,store)})))):Promise.resolve([]);
+  [result.prej,result.shelf]=await Promise.all([prej,shelf]);
+  return result;
+ }finally{await rpc("finish",result)}
+}
 module.exports=async function handler(req,res){
  res.setHeader("Cache-Control","private, no-store");res.setHeader("Vary","Authorization");res.setHeader("X-Content-Type-Options","nosniff");
  try{
@@ -191,3 +222,6 @@ module.exports=async function handler(req,res){
   return res.status(400).json({error:"Ukendt handling."});
  }catch(e){return res.status(e.status||503).json({error:e.status?e.message:"Indkøb kunne ikke hentes. Prøv igen senere."})}
 };
+
+module.exports.runScheduled=runScheduled;
+module.exports.shelfRefreshDay=shelfRefreshDay;

@@ -3,7 +3,16 @@
   "functions": {
     "api/shopping.js": {
       "maxDuration": 60
+    },
+    "api/shopping-cron.js": {
+      "maxDuration": 120
     }
   },
-  "outputDirectory": "."
+  "outputDirectory": ".",
+  "crons": [
+    {
+      "path": "/api/shopping-cron",
+      "schedule": "0 5 * * *"
+    }
+  ]
 }

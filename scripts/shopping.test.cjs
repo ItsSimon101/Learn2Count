@@ -93,3 +93,22 @@ test("price evaluation uses historical median, not a seller's before-price",()=>
  assert.equal(C.evaluatePrice({...base,classified:false},h),null);
  assert.equal(C.evaluatePrice({...base,amount:null},h),null);
 });
+
+test("scheduled refresh only uses known products and Thursday/Sunday offers",async()=>{
+ const {runScheduled,shelfRefreshDay}=require("../api/shopping.js");
+ const {authorized}=require("../api/shopping-cron.js");
+ assert.equal(authorized("Bearer "+ "x".repeat(72),"x".repeat(72)),true);
+ assert.equal(authorized("Bearer wrong","x".repeat(72)),false);
+ assert.equal(authorized("Bearer undefined",undefined),false);
+ const called=[];let started=false;
+ const deps={database:{rpc:async(op,data)=>{called.push(op);if(op==="start"){if(started)return false;started=true;return true}return true},db:async()=>{}},syncKnown:async()=>{called.push("prej");return{count:480}},syncShelf:async(db,store)=>{called.push(store);return{complete:true}}};
+ assert.equal(shelfRefreshDay(new Date("2026-12-10T05:00:00Z")),true);
+ assert.equal(shelfRefreshDay(new Date("2026-12-13T05:00:00Z")),true);
+ assert.equal(shelfRefreshDay(new Date("2026-12-12T05:00:00Z")),false);
+ const result=await runScheduled("fake",new Date("2026-12-12T05:00:00Z"),deps);
+ assert.equal(result.shelf.length,0);assert.deepEqual(called,["start","prej","finish"]);
+ assert.equal((await runScheduled("fake",new Date("2026-12-12T05:00:00Z"),deps)).skipped,true);
+ started=false;called.length=0;
+ const sunday=await runScheduled("fake",new Date("2026-12-13T05:00:00Z"),deps);
+ assert.equal(sunday.shelf.length,5);assert.equal(called.filter(x=>x==="prej").length,1);assert.equal(called.at(-1),"finish");
+});
