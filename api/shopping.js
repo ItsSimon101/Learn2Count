@@ -51,7 +51,7 @@ function isToday(row){return row?.updated_at?.slice(0,10)===utcDay()}
 function validPayload(row){return Array.isArray(row?.payload)?row.payload:[]}
 function addOld(rows,old){return [...new Map([...old,...rows].filter(x=>x&&C.active(x)).map(r=>[r.id,r])).values()]}
 async function syncChains(db){
- const old=await cache(db,"shelf:chains");if(isToday(old))return old.payload;
+ const old=await cache(db,"shelf:chains");if(old?.payload&&Object.keys(old.payload).length&&Date.now()-Date.parse(old.updated_at)<7*86400000)return old.payload;
  try{
   const data=await upstream(db,"shelf","chains",SHELF+"chains");
   const arr=Array.isArray(data.data)?data.data:Array.isArray(data.chains)?data.chains:Array.isArray(data)?data:null;
@@ -69,7 +69,7 @@ async function syncShelf(db,store){
  try{
   const mapping=await syncChains(db),slug=mapping[store];
   if(!slug){await save(db,scope,"shelf",[],false,"Butikken er ikke dækket.");return{provider:"ShelfAtlas",store,count:0,complete:false,note:"Butikken er ikke dækket."}}
-  let cursor=null;const limit=store==="fotex"||store==="lidl"?5:store==="rema1000"?3:2;
+  let cursor=null;const limit=store==="fotex"||store==="lidl"?12:store==="rema1000"?6:4;
   for(let page=1;page<=limit;page++){
    const p=new URLSearchParams({chain_slug:slug,limit:"200"});if(cursor)p.set("cursor",cursor);
    const data=await upstream(db,"shelf",scope+":"+page,SHELF+"offers?"+p);
@@ -138,8 +138,30 @@ async function catalogue(db){
  const cutoff=new Date(Date.now()-14*86400000).toISOString();
  // Fetch store scopes and recent search scopes separately so PostgREST's row cap never hides a store.
  const all=await db("/rest/v1/l2c_shop_cache?scope=neq.shelf%3Achains&updated_at=gte."+encodeURIComponent(cutoff)+"&select=scope,provider,payload,complete,note,updated_at&order=updated_at.desc&limit=250");
- const rows=C.dedupe(all.flatMap(validPayload).map(C.recategorize).filter(Boolean));
+ const meta=new Map(all.filter(x=>x.scope.startsWith("shelf:meta:")).flatMap(validPayload).filter(p=>p.id).map(p=>[p.id,p]));
+ const newest=all.filter(x=>x.scope.startsWith("shelf:store:")&&x.complete);
+ const current=new Set(newest.map(x=>x.scope.split(":").pop()));
+ const full=all.filter(x=>x.scope.startsWith("shelf:full:"));
+ const fullComplete=new Set(full.filter(x=>x.complete).map(x=>x.scope.split(":")[2]));
+ const usable=all.filter(x=>{
+  if(x.scope.startsWith("shelf:meta:"))return false;
+  const bits=x.scope.split(":");
+  if(bits[0]==="shelf"&&["seed","expansion","full"].includes(bits[1])){
+   const store=bits[2];if(current.has(store))return false;
+   if(fullComplete.has(store)&&bits[1]!=="full")return false;
+  }
+  return true;
+ });
+ const rows=C.dedupe(usable.flatMap(validPayload).map(r=>{
+  const p=meta.get(r.shelfProductId);
+  return C.recategorize(p?{...r,brand:r.brand||p.brand||"",barcode:r.barcode||p.ean||"",providerCategory:r.providerCategory||p.category||""}:r);
+ }).filter(Boolean));
  const status=all.filter(x=>x.scope.includes(":store:")).map(x=>({scope:x.scope,provider:x.provider,count:validPayload(x).length,complete:x.complete,note:x.note,updated_at:x.updated_at}));
+ for(const [store] of C.stores){
+  if(current.has(store))continue;
+  const pages=full.filter(x=>x.scope.split(":")[2]===store);
+  if(pages.length){const count=pages.reduce((n,x)=>n+validPayload(x).length,0);status.push({scope:"shelf:store:"+store,provider:"shelf",count,complete:fullComplete.has(store),note:count===0?"Ingen tilbud returneret fra ShelfAtlas.":fullComplete.has(store)?"":"Delvis dækning",updated_at:pages[0].updated_at})}
+ }
  return{rows,status,lastUpdated:all[0]?.updated_at||null};
 }
 module.exports=async function handler(req,res){
@@ -152,7 +174,7 @@ module.exports=async function handler(req,res){
   if(b.action==="batch")return res.status(200).json(await syncKnown(db));
   if(b.action==="chains"){const mapping=await syncChains(db);return res.status(200).json({stores:Object.keys(mapping)})}
   if(b.action==="refresh"&&known.has(b.store)){
-   const result=await Promise.all([syncShelf(db,b.store),syncPrej(db,b.store)]);return res.status(200).json({result})
+   const result=[await syncShelf(db,b.store)];return res.status(200).json({result})
   }
   if(b.action==="search"){const q=cleanQuery(b.query);if(q.length<2||!C.norm(q))return res.status(400).json({error:"Skriv mindst to tegn."});return res.status(200).json(await searchPrej(db,q))}
   return res.status(400).json({error:"Ukendt handling."});

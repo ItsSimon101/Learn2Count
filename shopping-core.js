@@ -520,7 +520,8 @@ function fromShelf(x,store){
  let p=parsePack(itemPart)||parsePack(name);
  if(!p&&k==="l"&&num(x.volumeMl)&&!num(x.unitCount)||!p&&k==="l"&&num(x.volumeMl)&&Number(x.unitCount)===1)p=pack(x.volumeMl,"ml");
  // volumeMl is sometimes a gram value; never use it for kg or multi-packs.
- return base({id:"shelf:"+x.id,store,name,brand:"",price,p,unitPrice:num(x.unitPrice),unitKind:k,offer:x.priceKind!=="regular",start:x.validFrom,end:x.validTo,seen:x.ingestedAt,source:"ShelfAtlas",previous:x.previousPrice,regular:x.originalPrice,condition:conditional(name),itemKey:x.itemKey});
+ const r=base({id:"shelf:"+x.id,store,name,brand:"",price,p,unitPrice:num(x.unitPrice),unitKind:k,offer:x.priceKind!=="regular",start:x.validFrom,end:x.validTo,seen:x.ingestedAt,source:"ShelfAtlas",previous:x.previousPrice,regular:x.originalPrice,condition:conditional(name),itemKey:x.itemKey});
+ return r?{...r,shelfProductId:typeof x.productId==="string"?x.productId:""}:null;
 }
 function fromPrej(x){
  if(!Array.isArray(x.prices)||!x.id)return[];

@@ -203,7 +203,7 @@ async function refreshAll(){
  if(working||!dialog.open)return;working=true;updateButtons();const g=generation;
  const chosen=store==="all"?C.stores.map(x=>x[0]):[store];let warnings=[];
  try{
-  setStatus("Henter tilbud…");
+  setStatus("Henter tilbud fra ShelfAtlas…");
   try{await api("chains")}catch(e){warnings.push("ShelfAtlas: "+e.message)}
   for(const k of chosen){
    if(!isCurrent(g))break;

@@ -62,3 +62,7 @@ test("mixed product offers cannot distort single-item categories or basket total
  const b=C.recategorize({name:"Lurpak Smør eller smørbar",conditional:false});
  assert.equal(b.label,"Smør");assert.equal(b.conditional,true);
 });
+
+test("ShelfAtlas product identity survives normalization",()=>{
+ const r=C.fromShelf({id:"abc",productId:"12345678-1234-1234-1234-123456789012",rawName:"Lurpak Smørbar",price:"10.00",validTo:"2027-01-01",itemKey:"lurpak|200g",unitPriceUnit:"kg"},"netto");assert.equal(r.shelfProductId,"12345678-1234-1234-1234-123456789012");
+});
