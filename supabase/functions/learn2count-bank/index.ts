@@ -2717,6 +2717,70 @@ async function budgetAction(u:string,input:any){
  await budgetSave(u,d);return await unifiedView(u,d,input.month,true);
 }
 
+// Owner-only, read-only view of the actual bank responses, independently of the ledger.
+function rawBankDate(v){return typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))?v:null;}
+function rawBankMoney(v){
+ if(!v||typeof v.amount!=="string"||!/^-?\d+(\.\d{1,2})?$/.test(v.amount)||typeof v.currency!=="string"||! /^[A-Z]{3}$/.test(v.currency))return null;
+ const n=minor(Number(v.amount));return Number.isSafeInteger(n)?{amount:n,currency:v.currency}:null;
+}
+function rawBankText(v,limit=500){return typeof v==="string"?v.replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,limit):"";}
+function rawBankRow(t,ah,state,hiddenRows){
+ const amount=rawBankMoney(t?.transaction_amount),dir=t?.credit_debit_indicator,accountId=hash("spend-account:"+ah);
+ const signed=amount&&["DBIT","CRDT"].includes(dir)?(dir==="DBIT"?-1:1)*Math.abs(amount.amount):null;
+ const ref=typeof t?.entry_reference==="string"&&t.entry_reference.trim()&&t.entry_reference.length<=2048?hash(JSON.stringify([ah,t.entry_reference])):null;
+ const booking=rawBankDate(t?.booking_date),transaction=rawBankDate(t?.transaction_date),value=rawBankDate(t?.value_date);
+ const date=booking||transaction||value;
+ const hidden=!!(ref&&privatePurchaseMask(state,ref)!==null)||(!ref&&Object.keys(state.privatePurchases||{}).length>0&&signed!==null&&signed<0)||hiddenRows.some(r=>r.accountId===accountId&&signed!==null&&Math.abs(minor(r.amount))===Math.abs(signed)&&date&&Math.abs(Date.parse(r.date)-Date.parse(date))<=7*86400000);
+ const bankText=Array.isArray(t?.remittance_information)?t.remittance_information.filter(x=>typeof x==="string").join(" "):"";
+ const party=dir==="DBIT"?t?.creditor?.name:t?.debtor?.name;
+ return {status:rawBankText(t?.status,20)||null,booking,transaction,value,direction:dir==="DBIT"||dir==="CRDT"?dir:null,amount:hidden?null:signed,currency:amount?.currency||null,text:hidden?"Skjult køb":rawBankText(bankText||party||t?.note),hidden,hasReference:!!ref,balanceAfter:hidden?null:rawBankMoney(t?.balance_after_transaction)};
+}
+async function rawBankReadPages(uid,params,ah,state,hiddenRows){
+ const rows=[],cursors=new Set();let continuation=null,pages=0;
+ try{
+  for(let i=0;i<5;i++){
+   const qs=new URLSearchParams(params);if(continuation)qs.set("continuation_key",continuation);
+   const v=await eb("/accounts/"+uid+"/transactions?"+qs.toString());if(!Array.isArray(v?.transactions))throw Error("invalid response");
+   pages++;
+   // Preserve the returned order and every returned row, including duplicate or unknown statuses.
+   for(const t of v.transactions){if(rows.length>=1500)return {ok:false,partial:true,reason:"Visningsgrænse nået",pages,rows};rows.push(rawBankRow(t,ah,state,hiddenRows));}
+   continuation=typeof v.continuation_key==="string"&&v.continuation_key?v.continuation_key:null;
+   if(!continuation)return {ok:true,partial:false,pages,rows};
+   if(cursors.has(continuation))throw Error("repeated page");cursors.add(continuation);
+  }
+  return {ok:false,partial:true,reason:"Flere sider findes",pages,rows};
+ }catch(e){return {ok:false,partial:rows.length>0,reason:e instanceof SafeError?e.label:"Banken returnerede ikke et gyldigt svar.",pages,rows};}
+}
+async function rawBankAccount(a,ah,state,hiddenRows,from,today){
+ // All statuses in the period, plus explicit pending/hold/scheduled queries with no end-date restriction.
+ // Results are kept in separate groups because the same transaction may occur in multiple bank responses.
+ const queries=[{key:"all",params:{date_from:from}},{key:"PDNG",params:{transaction_status:"PDNG"}},{key:"HOLD",params:{transaction_status:"HOLD"}},{key:"SCHD",params:{transaction_status:"SCHD"}}];
+ const balance=async()=>{try{const v=await eb("/accounts/"+a.uid+"/balances");if(!Array.isArray(v?.balances))throw Error("invalid");
+  const parsed=parseBankBalance(v,today),clean=b=>b?{amount:minor(b.amount),type:b.type,date:b.date}:null;
+  return {ok:true,booked:clean(parsed.booked),available:clean(parsed.available),values:v.balances.slice(0,30).map(b=>({type:rawBankText(b.balance_type,20),date:rawBankDate(b.reference_date),money:rawBankMoney(b.balance_amount)}))};
+ }catch(e){return {ok:false,reason:e instanceof SafeError?e.label:"Saldo kunne ikke hentes.",booked:null,available:null,values:[]};}};
+ const [balances,groups]=await Promise.all([balance(),Promise.all(queries.map(async q=>({key:q.key,...await rawBankReadPages(a.uid,q.params,ah,state,hiddenRows)})))]);
+ return {balances,groups};
+}
+async function rawBankAction(u){
+ const d=await budgetRead(u),state=d.state,session=await liveSession(u),info=await eb("/sessions/"+session.session_id);
+ if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
+ const today=budgetToday(),cycle=cycleInfo(internalClean(state,{rows:[]}).state,today),from=cycle.ready?cycle.periods.at(-1).from:monthAt(monthIndex(today));
+ const excluded=excludedAccountIds(state),selected=[];let unidentified=0;
+ for(const a of session.accounts.filter(a=>uuid(a.uid))){
+  const meta=info.accounts_data?.find(x=>x.uid===a.uid),ah=meta?.identification_hash;
+  if(typeof ah!=="string"||!ah){unidentified++;continue;}
+  const id=hash("spend-account:"+ah);if(excluded.has(id))continue;
+  selected.push({a,ah,id,savingsName:a.savingsName===true||isSavingsName(meta?.details)||isSavingsName(meta?.product),savingsType:a.savingsType===true,detailsKnown:false});
+ }
+ if(selected.length>12)throw new SafeError(422,"Antal konti kan ikke håndteres.");
+ const saving=chooseSavingsAccount(selected,state.savingsAccountId,state.manualSavingsAccountId);
+ // Keep the existing visual purchase privacy rule even in diagnostic mode.
+ const hiddenRows=Object.keys(state.privatePurchases||{}).length?(await netArchive(u,state)).filter(r=>privatePurchaseMask(state,r.id)!==null):[];
+ const accounts=await Promise.all(selected.map(async (x,i)=>({name:"Konto "+(i+1),isSavings:x.id===saving,...await rawBankAccount(x.a,x.ah,state,hiddenRows,from,today)})));
+ return {from,to:today,checkedAt:new Date().toISOString(),unidentified,accounts};
+}
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers});
  if(req.method==="GET"){
@@ -2744,6 +2808,7 @@ Deno.serve(async(req:Request)=>{
  try{
   checkConfig();const u=await owner(req);
   const input=await req.json();const action=input?.action;
+  if(action==="raw_bank_status")return json(await rawBankAction(u));
   if(action==="private_salary")return json(await privateSalaryAction(u,input));
   if(action==="card_check")return json(await detailedCardCheck(u,input));
    if(action==="status"){const status=await rpc("l2c_bank_status",{p_owner:u});const tag=await balanceSessionTag(u,!!status.connected);return json({...status,balancesEnabled:!!tag?.allowed});}
