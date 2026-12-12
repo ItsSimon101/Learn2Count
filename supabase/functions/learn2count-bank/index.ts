@@ -1057,7 +1057,7 @@ function autoSingleExpenseLedger(state,archive,ledger,info,minor,monthAt,monthIn
  const internal=internalKeySet(state),financing=financingKeys(state),excluded=new Set(state.excludedAccountIds||[]),keep=state.autoSingleExpenseKeep||{};
  const rows=[],threshold=minor(financeSettings(state).singleExpenseThreshold);
  for(const r of archive.rows||[]){
-  if(!r.id||claimed.has(r.id)||!Number.isFinite(r.amount)||minor(r.amount)<threshold||!r.accountId||excluded.has(r.accountId)||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||internal.has(r.id)||financing.has(r.id)||r.refund||privatePurchaseMask(state,r.id)!==null||keep[r.id]===true)continue;
+  if(r.accountingManual||r.accountingClass||!r.id||claimed.has(r.id)||!Number.isFinite(r.amount)||minor(r.amount)<threshold||!r.accountId||excluded.has(r.accountId)||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||internal.has(r.id)||financing.has(r.id)||r.refund||privatePurchaseMask(state,r.id)!==null||keep[r.id]===true)continue;
   const category=(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
   if(!category||category==="Dagligvarer"||category==="Ikke forbrug")continue;
   // Never infer that a personal transfer is a purchase merely from its size.
@@ -1138,7 +1138,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean,includePla
  await refreshStoredInternal(u,d.state);
  const today=budgetToday(),rawArchive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today),rawLedger=await rpc("l2c_budget_ledger",{p_owner:u});
  rememberInternal(d.state,rawArchive.rows);
- const scope=sharedScope(d.state,rawArchive,rawLedger),rawState=d.state;d={...d,state:scope.state};
+ const scope=accountingScope(sharedScope(d.state,rawArchive,rawLedger),d.state),rawState=d.state;d={...d,state:scope.state};
  const archive=scope.archive;
  const filtered=internalClean(d.state,{rows:[]}),clean={...d,state:filtered.state};
  const info=cycleInfo(clean.state,today),selected=cycleSelect(info,m,today);
@@ -1168,7 +1168,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean,includePla
  if(includePlanning){const basis=planningBasis(d.state,netLedger,info,today,receiptDates,bankHistory,budgetCashTrace,sharedBalanceSplit(d.state,bank,chooseSavingsAccount,minor),privateAgreements,sourceNames);if(accounting){basis.balance=accounting.booked===null||accounting.reserved===null?null:accounting.booked-accounting.reserved;basis.pending={income:accounting.pendingIncome,expense:accounting.pendingExpense,savings:accounting.pendingSavings};basis.spent=accounting.spending;}return {settings:planningSettings(rawState),basis,accounting};}
  const insights=financeInsights(bankHistory.periods,monthAt,monthIndex,cycleDay,minor);
  const paymentTrends=paymentChanges({...d.state,insightMovedKeys:[...moved]},info,today,monthAt,monthIndex,minor,privatePurchaseMask);
- return {...view,...result,accounting,spendingEnabled:!!d.state.spendingEnabled,bankHistory,budgetCashTrace,insights,paymentTrends,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,sharedBalanceSplit:sharedBalanceSplit(d.state,bank,chooseSavingsAccount,minor),financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
+ return {...view,...result,accounting,accountingEntries:accountingEditableEntries(d.state,archive,ledger,currentRange,bank),accountingManuals:accountingManualList(d.state,archive,currentRange,bank),spendingEnabled:!!d.state.spendingEnabled,bankHistory,budgetCashTrace,insights,paymentTrends,cardCapability:rawState.cardCapability||null,sharedAccountCount:scope.excludedCount,excludedManualIds:scope.excludedManualIds,priorEqualizationExcluded:scope.excludedCount>0&&!!rawState.loanEqualization&&!reportingAdjustments(d.state).length,privatePurchases,allReportingAdjustments:reportingAdjustments(d.state),financing:financingRecords(d.state,result.cycle,result.month,today),financingCandidates:financingCandidates(d.state,displayRows,result.cycle,result.month,today),bankBalances:bank,sharedBalanceSplit:sharedBalanceSplit(d.state,bank,chooseSavingsAccount,minor),financeSettings:financeSettings(d.state),savingsProtection:savingsProtection(d.state,bank),consent:consentNotice(conn),priceChanges:priceChanges(d.state,info,today).filter(r=>!privateAgreements.has(r.id)),spendingHistory:periodSpendingHistory(d.state,archive,ledger,info,today,analysis)};
 }
 
 
@@ -1318,7 +1318,7 @@ async function saveSyncedBudget(u:string,d:any,result:any){
  const blocks=built.map(x=>({...x.block,month:x.month}));
  const merged=new Map(previous.map(x=>[x.month,x]));for(const block of blocks)merged.set(block.month,block);
  const bank=balanceSummary(d.state,{allowed:true,tag:d.state.bankBalances?.sessionTag},true),archive={blocks:[...merged.values()],rows:[...merged.values()].flatMap(x=>x.rows||[])};
- rememberAccountingOpening(d.state,archive,bank);rememberAccountingSnapshot(d.state);
+ matchAccountingManuals(d.state,archive.rows.filter(r=>!excludedAccountIds(d.state).has(r.accountId)));rememberAccountingOpening(d.state,archive,bank);rememberAccountingSnapshot(d.state);
  const batch=built.map(x=>({month:x.month,state:seal(x.block)}));
  if(!batch.length||!await rpc("l2c_sync_put",{p_owner:u,p_revision:d.revision,p_state:seal(d.state),p_auto:d.auto,p_months:batch}))throw new SafeError(409,"Budget og forbrug kunne ikke gemmes samlet. Synkronisér igen.");
 }
@@ -1648,8 +1648,10 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
   const p=target(r.date);if(!p)continue;
   const n=-minor(r.amount);p.rawMovement+=n;p.count++;
   if(keys.has(r.id)){p.financingMovement+=n;continue;}
-  if(r.sharedBoundary){p.income+=n;continue;}
-  const kind=kindOf(r),isInternal=internal.has(r.id)||r.transfer||r.possibleInternal;
+  if(r.accountingClass==="extra-income"){p.otherCredits+=n;p.income+=n;continue;}
+   if(r.accountingClass==="spending"){p.spending-=n;continue;}
+   if(r.sharedBoundary){p.income+=n;continue;}
+  const kind=kindOf(r),knownIds=new Set((bank?.accounts||[]).map(a=>a.id)),isInternal=knownIds.size?!!accountingTransferTarget(r,knownIds):internal.has(r.id)||r.transfer||r.possibleInternal;
   if(isInternal){
    // Approved savings allocations are a budget reduction, not a second cash outflow.
    if(kind==="savings"&&n<0&&!r.possibleInternal)p.savings-=n;
@@ -1848,7 +1850,7 @@ function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
  for(const r of source){
   if(r.amount<0&&!r.attributedRefund&&(!r.refund||analysis?.links?.has(r.id)))continue;
   if(seen.has(r.id)||r.date<range.from||r.date>range.to)continue;seen.add(r.id);accounts.set(r.accountId,r.account);
-  if(r.sharedBoundary||fixed.has(r.id)||moved.has(r.id)||financing.has(r.id)||r.accountId===(state.manualSavingsAccountId||state.savingsAccountId))continue;
+  if(r.accountingClass==="extra-income"||r.sharedBoundary||fixed.has(r.id)||moved.has(r.id)||financing.has(r.id)||r.accountId===(state.manualSavingsAccountId||state.savingsAccountId))continue;
   const cat=r.attributedRefund?r.category:overrides[r.id]||rules[r.merchantId]||r.category;
   const knownIds=new Set((state.bankBalances?.accounts||[]).map(a=>a.id).filter(id=>!excludedAccountIds(state).has(id)));
    const knownTarget=knownIds.size?accountingTransferTarget(r,knownIds):null;
@@ -2077,6 +2079,89 @@ function accountingOpening(state,archive,bank,range,snap){
  const old=historicalBalanceAt(state,archive,bank,cycleDay(range.from,-1));
  return old&&Number.isFinite(old.free)?{amount:minor(old.free),source:"derived"}:{amount:null,source:"missing"};
 }
+// Owner-selected one-off classifications and temporary missing booked entries.
+function accountingManualCandidates(entry,rows){
+ return rows.filter(r=>r.id!==entry.id&&!r.accountingManual&&r.accountId===entry.accountId&&r.date===entry.date&&Number.isFinite(r.amount)&&-minor(r.amount)===entry.amount);
+}
+function matchAccountingManuals(state,rows){
+ const entries=state.accountingManuals||[],claimed=new Set(entries.map(e=>e.matched).filter(Boolean));
+ const pending=entries.filter(e=>!e.matched),choices=new Map(pending.map(e=>[e.id,accountingManualCandidates(e,rows).filter(r=>!claimed.has(r.id))]));
+ for(const e of pending){
+  const found=choices.get(e.id)||[];
+  if(found.length!==1||pending.filter(other=>(choices.get(other.id)||[]).some(r=>r.id===found[0].id)).length!==1)continue;
+  const r=found[0];e.matched=r.id;claimed.add(r.id);
+  state.accountingClasses={...(state.accountingClasses||{}),[r.id]:{kind:e.amount>0?"extra-income":"spending",name:e.name}};
+ }
+}
+function accountingScope(scope,original){
+ const classes=original.accountingClasses||{},accounts=original.bankBalances?.accounts||[];
+ const excluded=excludedAccountIds(original),scopedAccounts=accounts.filter(a=>!excluded.has(a.id)),ids=new Set(scopedAccounts.map(a=>a.id));
+ const saving=chooseSavingsAccount(scopedAccounts,original.savingsAccountId,original.manualSavingsAccountId);
+ const source=scope.archive.rows||[],entries=original.accountingManuals||[],active=new Map();
+ for(const r of source){const cl=classes[r.id];if(cl&&ids.has(r.accountId)&&r.accountId!==saving&&!financingKeys(scope.state).has(r.id)&&!accountingTransferTarget(r,ids))active.set(r.id,cl);}
+ const manualRows=[];
+ for(const e of entries){
+  if(e.matched||!ids.has(e.accountId)||e.accountId===saving)continue;
+  // A newly imported equal bank row may already exist; do not add a second cash movement.
+  const candidates=accountingManualCandidates(e,source);
+  if(candidates.length)continue;
+  const category="Øvrigt";
+  manualRows.push({id:e.id,date:e.date,amount:-e.amount/100,accountId:e.accountId,account:scopedAccounts.findIndex(a=>a.id===e.accountId)+1,merchant:e.name,merchantId:hash("accounting-manual:"+e.id),category,description:e.name,externalExact:true,accountingManual:true,accountingClass:e.amount>0?"extra-income":"spending",transfer:false,possibleInternal:false,refund:false});
+ }
+ const rows=[...source.map(r=>{
+  const cl=active.get(r.id);if(!cl)return r;
+  return {...r,originalContribution:!!r.sharedBoundary,sharedBoundary:false,privateSourceId:null,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,accountingClass:cl.kind,accountingLabel:cl.name||null};
+ }),...manualRows];
+ const state={...scope.state,agreements:(scope.state.agreements||[]).map(a=>({...a,samples:(a.samples||[]).filter(r=>!active.has(r.key))})),suggestions:(scope.state.suggestions||[]).filter(a=>!(a.samples||[]).some(r=>active.has(r.key))),internalTransferKeys:(scope.state.internalTransferKeys||[]).filter(k=>!active.has(k))};
+ return {...scope,state,archive:{...scope.archive,rows}};
+}
+function accountingEditableEntries(state,archive,ledger,range,bank){
+ if(!range)return [];
+ const snap=accountingBank(state,bank);if(!snap)return [];
+ const ids=new Set((bank.accounts||[]).map(a=>a.id)),source=archive.rows||[],fin=financingKeys(state);
+ const fixed=new Map();
+ for(const a of state.agreements||[])for(const x of a.samples||[])fixed.set(x.key,a);
+ const receipts=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint));
+ return source.filter(r=>r.date>=range.from&&r.date<=range.to&&ids.has(r.accountId)&&r.accountId!==snap.saving&&!r.accountingManual&&!fin.has(r.id)&&!accountingTransferTarget(r,ids)&&!receipts.has(r.id)&&privatePurchaseMask(state,r.id)===null&&!r.refund&&(r.accountingClass||r.sharedBoundary||fixed.get(r.id)?.method==="net"||r.amount<0&&!fixed.has(r.id))).map(r=>({id:r.id,date:r.date,amount:-minor(r.amount),label:r.accountingLabel||r.merchant||"Bankpostering",source:fixed.get(r.id)?.name||null,kind:r.accountingClass||(r.sharedBoundary||fixed.get(r.id)?.method==="net"?"contribution":"extra-income"),classified:!!r.accountingClass})).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,200);
+}
+function accountingManualList(state,archive,range,bank){
+ const snap=accountingBank(state,bank);if(!snap||!range)return [];
+ const ids=new Set((bank.accounts||[]).map(a=>a.id));
+ return (state.accountingManuals||[]).filter(e=>ids.has(e.accountId)&&e.accountId!==snap.saving&&e.date>=range.from&&e.date<=range.to).map(e=>({id:e.id,date:e.date,amount:e.amount,name:e.name,status:e.matched?"matched":accountingManualCandidates(e,archive.rows||[]).length?"ambiguous":"pending"}));
+}
+async function accountingEdit(u,d,input,conn){
+ if(!conn.connected||!d.state.spendingEnabled)throw new SafeError(409,"Forbind banken og aktivér Forbrug.");
+ const today=budgetToday(),archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today),rawLedger=await rpc("l2c_budget_ledger",{p_owner:u});
+ rememberInternal(d.state,archive.rows);
+ const scope=sharedScope(d.state,archive,rawLedger),bank=balanceSummary(d.state,await balanceSessionTag(u,true),true),snap=accountingBank(d.state,bank);
+ if(!snap)throw new SafeError(409,"Hent en komplet banksaldo først.");
+ const ids=new Set((bank.accounts||[]).map(a=>a.id)),action=input.action;
+ if(action==="budget_cash_classify"){
+  const row=scope.archive.rows.find(r=>r.id===input.id);
+  if(!row||!ids.has(row.accountId)||row.accountId===snap.saving||financingKeys(scope.state).has(row.id)||accountingTransferTarget(row,ids)||privatePurchaseMask(scope.state,row.id)!==null||rawLedger.rows.some(r=>r.confirmed&&r.fingerprint===row.id))throw new SafeError(400,"Vælg en synlig postering på en fælles betalingskonto.");
+  const a=scope.state.agreements.find(a=>(a.samples||[]).some(x=>x.key===row.id));
+  if(a&&a.method!=="net")throw new SafeError(400,"En fast betalingsaftale skal ændres under aftalen.");
+  const kind=input.kind;
+  if(!["default","extra-income","spending"].includes(kind)||kind==="extra-income"&&row.amount>=0||kind==="spending"&&row.amount<=0)throw new SafeError(400,"Ugyldig klassificering.");
+  const next={...(d.state.accountingClasses||{})};
+  if(kind==="default")delete next[row.id];
+  else next[row.id]={kind,name:typeof input.name==="string"&&input.name.trim()?input.name.trim().slice(0,100):null};
+  d.state.accountingClasses=next;
+ }else if(action==="budget_cash_manual_add"){
+  if(input.confirm!==true||!ids.has(input.accountId)||input.accountId===snap.saving||!Number.isSafeInteger(input.amount)||!input.amount||Math.abs(input.amount)>1000000000||typeof input.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(input.date)||!Number.isFinite(Date.parse(input.date))||new Date(input.date+"T00:00:00Z").toISOString().slice(0,10)!==input.date||input.date>snap.date||input.date<monthAt(monthIndex(today)-23)||typeof input.name!=="string"||!input.name.trim())throw new SafeError(400,"Vælg konto, bogføringsdato, tekst og et gyldigt beløb. Bekræft, at posten allerede står i banken.");
+  const e={id:hash("accounting-manual:"+randomBytes(32).toString("hex")),date:input.date,amount:input.amount,accountId:input.accountId,name:input.name.trim().slice(0,100),createdAt:new Date().toISOString(),matched:null};
+  const entries=d.state.accountingManuals||[];
+  if(entries.length>=500||entries.some(x=>!x.matched&&x.date===e.date&&x.accountId===e.accountId&&x.amount===e.amount)||accountingManualCandidates(e,scope.archive.rows).length)throw new SafeError(409,"En tilsvarende postering findes allerede. Kontrollér den før en manuel registrering.");
+  d.state.accountingManuals=[...entries,e];
+ }else if(action==="budget_cash_manual_remove"){
+  const entries=d.state.accountingManuals||[],e=entries.find(x=>x.id===input.id);
+  if(!e||e.matched)throw new SafeError(409,"Kun en endnu ikke matchet manuel post kan fjernes.");
+  d.state.accountingManuals=entries.filter(x=>x.id!==input.id);
+ }else throw new SafeError(400,"Ukendt regnskabshandling.");
+ await budgetSave(u,d);
+ return await unifiedView(u,d,input.month,true);
+}
+
 function accountingPeriod(state,archive,ledger,info,range,bank,combined,view){
  const snap=accountingBank(state,bank);
  if(!snap||snap.date<range.from||snap.date>range.to)return null;
@@ -2092,6 +2177,8 @@ function accountingPeriod(state,archive,ledger,info,range,bank,combined,view){
   const target=accountingTransferTarget(r,ids),m=manual.get(r.id),kind=m?.fromSpending?m.kind:fixed.get(r.id)||m?.kind;
   if(target===snap.saving||kind==="savings"&&!r.sharedBoundary){savingsNet-=n;if(n<0)savingsDeposited-=n;continue;}
   if(fin.has(r.id)||target&&ids.has(target)){otherMovement+=n;continue;}
+  if(r.accountingClass==="extra-income"){income+=n;otherIncome+=n;continue;}
+  if(r.accountingClass==="spending"){bookedSpending-=n;continue;}
   if(r.sharedBoundary||kind==="income"){income+=n;continue;}
   if(counted.has(r.id)){bookedSpending-=n;continue;}
   if(kind==="expense"||((state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category)==="Ikke forbrug"){expense-=n;continue;}
@@ -2200,7 +2287,7 @@ async function spendingAction(u:string,input:any){
   else{d.state.spendOverrides=d.state.spendOverrides||{};d.state.spendOverrides[r.id]=input.category;}
   await budgetSave(u,d);
  }else if(action!=="spend_status"&&!audit)throw new SafeError(400,"Ukendt forbrugshandling.");
- scope=sharedScope(d.state,rawArchive,ledger);d.state=scope.state;archive=scope.archive;rows=archive.rows;ledger=autoSingleExpenseLedger(d.state,archive,scope.ledger,info,minor,monthAt,monthIndex,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,hash,budgetText);
+ scope=accountingScope(sharedScope(d.state,rawArchive,ledger),d.state);d.state=scope.state;archive=scope.archive;rows=archive.rows;ledger=autoSingleExpenseLedger(d.state,archive,scope.ledger,info,minor,monthAt,monthIndex,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,hash,budgetText);
  const dates=await cycleReceipts(u,ledger,info);
  const selected=activePeriod?.month||monthAt(monthIndex(range.from));
  const analysis=refundMatches(d.state,rows,ledger),netLedger=ledgerRefunds(ledger,analysis);
@@ -2407,6 +2494,7 @@ async function budgetAction(u:string,input:any){
   const d=await budgetSync(u,months);return await unifiedView(u,d,input.month,true);
  }
  const d=await budgetRead(u);
+ if(["budget_cash_classify","budget_cash_manual_add","budget_cash_manual_remove"].includes(action))return await accountingEdit(u,d,input,conn);
  if(action==="budget_plan_status")return await unifiedView(u,d,null,!!conn.connected,true);
  if(action==="budget_plan_save"){
   if(!conn.connected)throw new SafeError(409,"Forny bankforbindelsen før du gemmer planen.");
