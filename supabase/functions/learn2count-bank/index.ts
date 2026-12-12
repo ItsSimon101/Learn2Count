@@ -1352,8 +1352,10 @@ async function saveSyncedBudget(u:string,d:any,result:any){
  const merged=new Map(previous.map(x=>[x.month,x]));for(const block of blocks)merged.set(block.month,block);
  const bank=balanceSummary(d.state,{allowed:true,tag:d.state.bankBalances?.sessionTag},true),archive={blocks:[...merged.values()],rows:[...merged.values()].flatMap(x=>x.rows||[])};
  matchAccountingManuals(d.state,archive.rows.filter(r=>!excludedAccountIds(d.state).has(r.accountId)));rememberAccountingOpening(d.state,archive,bank);rememberAccountingSnapshot(d.state);
+ try{
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});const scoped=accountingScope(sharedScope(d.state,archive,ledger),d.state),info=cycleInfo(internalClean(scoped.state,{rows:[]}).state,result.to),month=info.currentMonth;
  if(month){const from=info.ready?info.periods.at(-1)?.from:month,dates=new Map(scoped.archive.rows.map(r=>[r.id,r.date])),plan=cycleResult(scoped.state,scoped.ledger,month,result.to,dates);if(from&&!(d.state.accountingPlans||[]).some(x=>x.month===month&&x.from===from)){const items=plan.rows.filter(r=>Number.isFinite(r.expected)).map(r=>({id:r.id,kind:r.kind,expected:minor(r.expected)}));for(const r of plan.manual.filter(x=>!x.matched&&Number.isFinite(x.amount)))items.push({id:"manual:"+r.id,kind:r.kind,expected:minor(r.amount)});d.state.accountingPlans=[...(d.state.accountingPlans||[]),{month,from,observedAt:new Date().toISOString(),items}].slice(-36);}if(from){const range={from,to:result.to},analysis=refundMatches(scoped.state,scoped.archive.rows,scoped.ledger),view=spendView(scoped.state,scoped.archive.rows,scoped.ledger,range,analysis),accounting=accountingPeriod(scoped.state,scoped.archive,scoped.ledger,info,range,bank,plan,view);d.state.accountingLastDifference=accounting?.difference??null;}}
+ }catch{console.warn("Accounting plan metadata unavailable; bank archive retained");}
  const batch=built.map(x=>({month:x.month,state:seal(x.block)}));
  if(!batch.length||!await rpc("l2c_sync_put",{p_owner:u,p_revision:d.revision,p_state:seal(d.state),p_auto:d.auto,p_months:batch}))throw new SafeError(409,"Budget og forbrug kunne ikke gemmes samlet. Synkronisér igen.");
 }
@@ -1889,7 +1891,8 @@ function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
   if(r.amount<0&&!r.attributedRefund&&(!r.refund||analysis?.links?.has(r.id)))continue;
   if(seen.has(r.id)||r.date<range.from||r.date>range.to)continue;seen.add(r.id);accounts.set(r.accountId,r.account);
   if(r.accountingClass==="extra-income"||r.sharedBoundary||fixed.has(r.id)||moved.has(r.id)||financing.has(r.id)||r.accountId===(state.manualSavingsAccountId||state.savingsAccountId))continue;
-  const cat=r.attributedRefund?r.category:overrides[r.id]||rules[r.merchantId]||r.category;
+  let cat=r.attributedRefund?r.category:overrides[r.id]||rules[r.merchantId]||r.category;
+  if(r.accountingClass==="spending"&&(!cat||cat==="Ikke forbrug"))cat="Øvrigt";
   const knownIds=new Set((state.bankBalances?.accounts||[]).map(a=>a.id).filter(id=>!excludedAccountIds(state).has(id)));
    const knownTarget=knownIds.size?accountingTransferTarget(r,knownIds):null;
    const excluded=cat==="Ikke forbrug"||!!knownTarget||(!knownIds.size&&(r.transfer||r.possibleInternal||internal.has(r.id)));
@@ -2114,6 +2117,7 @@ function accountingOpening(state,archive,bank,range,snap){
   const savingMovement=(archive.rows||[]).filter(r=>r.accountId===snap.saving&&r.date>=range.from&&r.date<=snap.date).reduce((n,r)=>n-minor(r.amount),0);
   return {amount:base.opening-minor(saving.booked.amount)+savingMovement,source:"previous-derived-baseline",anchoredAt:base.fetchedAt||null};
  }
+ if((archive.rows||[]).some(r=>r.accountingManual&&r.date>=range.from&&r.date<=snap.date))return {amount:null,source:"missing",anchoredAt:null};
  const scopedIds=new Set(snap.scope.split("|"));const old=historicalBalanceAt(state,{...archive,rows:(archive.rows||[]).filter(r=>scopedIds.has(r.accountId))},bank,cycleDay(range.from,-1));
  return old&&Number.isFinite(old.free)?{amount:minor(old.free),source:"derived",anchoredAt:snap.fetchedAt}:{amount:null,source:"missing",anchoredAt:null};
 }
