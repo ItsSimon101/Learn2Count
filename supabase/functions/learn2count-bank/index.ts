@@ -781,8 +781,8 @@ function accountingIssueSummary(state,range){
 function pendingBankEntry(t,accountHash,today){
  if(t?.status!=="PDNG")return null;
  const amt=t.transaction_amount?.amount,dir=t.credit_debit_indicator;
- if(t.transaction_amount?.currency!=="DKK"||typeof amt!=="string"||!/^\d+(\.\d{1,2})?$/.test(amt)||!["DBIT","CRDT"].includes(dir))return false;
- const n=minor(Number(amt));if(!Number.isSafeInteger(n)||n<=0||n>=1e11)return false;
+ if(t.transaction_amount?.currency!=="DKK"||typeof amt!=="string"||!/^-?\d+(\.\d{1,2})?$/.test(amt)||!["DBIT","CRDT"].includes(dir))return false;
+ const n=Math.abs(minor(Number(amt)));if(!Number.isSafeInteger(n)||n<=0||n>=1e11)return false;
  const valid=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d+"T00:00:00Z").toISOString().slice(0,10)===d;
  const booking=valid(t.booking_date)?t.booking_date:null;
  const date=valid(t.transaction_date)&&t.transaction_date<=today?t.transaction_date:valid(t.value_date)&&t.value_date<=today?t.value_date:booking&&booking<=today?booking:today;
@@ -802,7 +802,7 @@ async function collectPendingBank(session,info,state,today){
     const qs=new URLSearchParams({transaction_status:"PDNG"});if(continuation)qs.set("continuation_key",continuation);
     const v=await eb("/accounts/"+a.uid+"/transactions?"+qs.toString());if(!Array.isArray(v?.transactions))throw Error("invalid");
     for(const t of v.transactions){
-     const r=pendingBankEntry(t,ah,today);if(r===null)continue;if(r===false){invalid++;continue;}
+     const r=pendingBankEntry(t,ah,today);if(r===null){invalid++;continue;}if(r===false){invalid++;continue;}
      if(r.ref){const p=refs.get(r.ref);if(p&&(p.amount!==r.amount||p.date!==r.date||p.booking!==r.booking))conflicts.add(r.ref);else if(!p)refs.set(r.ref,r);}else rows.push(r);
      if(rows.length+refs.size>1000)throw Error("limit");
     }
@@ -843,12 +843,13 @@ function pendingBankSummary(state,archive,bank,snap,range){
  },0);
  // Only aggregate amounts and dates leave the owner-authenticated accounting API.
  const publicRows=rows.map(({date,booking,amount})=>({date,booking,amount}));
- return {checkedAt:data.checkedAt,complete,credits,debits,availableCredit,ambiguous,rows:publicRows};
+ const effectiveDebits=free.reduce((n,a)=>{const reported=rows.filter(r=>r.accountId===a.id).reduce((s,r)=>s+Math.max(0,-r.amount),0),hold=Number.isFinite(a.available?.amount)&&Number.isFinite(a.booked?.amount)&&(a.available.type==="ITAV"||a.available.date===a.booked.date)?Math.max(0,minor(a.booked.amount)-minor(a.available.amount)):0;return n+Math.max(reported,hold);},0);
+ return {checkedAt:data.checkedAt,complete,credits,debits,availableCredit,effectiveDebits,ambiguous,rows:publicRows};
 }
 function applyPendingBank(result,p){
  // Bank holds and reported pending debits overlap. Count the larger amount,
  // not both. The actual bank-based current balance is never increased twice.
- const reserved=result.reserved===null?(p.debits||null):Math.max(result.reserved,p.debits);
+ const reserved=result.reserved===null?(p.debits||null):Math.max(result.reserved,p.effectiveDebits??p.debits);
  const spending=reserved===null?null:result.bookedSpending+reserved;
  const allowance=result.allowance===null?null:result.allowance+p.credits;
  const calculated=allowance===null||spending===null?null:allowance-spending;
