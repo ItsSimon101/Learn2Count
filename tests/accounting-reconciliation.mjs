@@ -106,6 +106,14 @@ function runAccountingRegression(backend,frontend){
   lib.applyBookedRow(p,r,classify(r,new Set()));
   eq(p.income,0);eq(p.savings,-288000);eq(p.savingsOut,288000);eq(p.releasedCapital,288000);eq(p.rawMovement,288000);eq(p.uncertainCount,0);
  });
+ check("Owner-confirmed internal transfer changes cash but not spending or income",()=>{
+  const classify=lib.bookedClassifier(state,ledger,bank,analysis),p=lib.emptyBookedTotals();
+  const r={id:"transfer",accountId:"pay",amount:100,accountingClass:"internal-transfer",externalExact:true};
+  lib.applyBookedRow(p,r,classify(r,new Set(["transfer"])));
+  eq(p.income,0);eq(p.spending,0);eq(p.internalMovement,-10000);eq(p.ownerConfirmedTransferMovement,-10000);eq(p.rawMovement,-10000);
+  const c={...r,id:"receipt",amount:-100};lib.applyBookedRow(p,c,classify(c,new Set()));
+  eq(p.rawMovement,0);eq(p.internalMovement,0);eq(p.count,2);
+ });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
   eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
