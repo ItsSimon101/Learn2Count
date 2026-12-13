@@ -1826,7 +1826,7 @@ function bookedClassifier(state,ledger,bank,analysis,scope="payments"){
   if(kind==="expense")return {bucket:"expense",fixed:!m?.fromSpending&&(fixed.get(r.id)==="expense"||m?.recurring&&m.kind==="expense")};
   const link=linked.get(r.id);
   if(n>0&&((link&&!fin.has(link.original.id))||r.refund))return {bucket:"spending"};
-  if(n>0)return {bucket:"income",other:true,uncertain:!r.externalExact&&(r.possibleInternal||r.transfer||internal.has(r.id))};
+  if(n>0)return {bucket:"income",other:true,uncertain:loanRepaymentClue(r)||!r.externalExact&&(r.possibleInternal||r.transfer||internal.has(r.id))};
   const uncertain=!r.externalExact&&(r.possibleInternal||r.transfer||internal.has(r.id));
   const category=(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
   return {bucket:category==="Ikke forbrug"?"expense":"spending",other:category==="Ikke forbrug",uncertain};
@@ -1835,7 +1835,7 @@ function bookedClassifier(state,ledger,bank,analysis,scope="payments"){
 function applyBookedRow(p,r,c){
  const n=-minor(r.amount);
  p.rawMovement+=n;p.count++;
- if(c.uncertain){p.uncertainCount++;p.uncertainMovement+=n;}
+ if(c.uncertain){p.uncertainCount++;p.uncertainMovement+=n;p.uncertainAbsolute+=Math.abs(n);}
  switch(c.bucket){
  case "protected":p.protectedMovement+=n;break;
  case "financing":p.financingMovement+=n;break;
@@ -1848,7 +1848,7 @@ function applyBookedRow(p,r,c){
  }
 }
 function emptyBookedTotals(){
- return {income:0,expense:0,fixedExpense:0,savings:0,savingsIn:0,savingsOut:0,savingsTransferMovement:0,protectedMovement:0,spending:0,otherCredits:0,otherDebits:0,rawMovement:0,internalMovement:0,financingMovement:0,refundTiming:0,count:0,uncertainCount:0,uncertainMovement:0};
+ return {income:0,expense:0,fixedExpense:0,savings:0,savingsIn:0,savingsOut:0,savingsTransferMovement:0,protectedMovement:0,spending:0,otherCredits:0,otherDebits:0,rawMovement:0,internalMovement:0,financingMovement:0,refundTiming:0,count:0,uncertainCount:0,uncertainMovement:0,uncertainAbsolute:0};
 }
 function historicalCash(state,archive,ledger,info,today,analysis,bank){
  const periods=periodSpendingHistory(state,archive,ledger,info,today,analysis,true);
@@ -1874,7 +1874,7 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
   const adjustments=reportingAdjustments(state).filter(a=>a.date>=p.from&&a.date<=p.to);
   const financial=actualPeriodAmounts(p,adjustments,minor,historicalReporting);
   const h=p.household,household={income:h.income/100,expense:h.expense/100,spending:h.spending/100,savings:h.savings/100,internalMovement:h.internalMovement/100,financingMovement:h.financingMovement/100,rawMovement:h.rawMovement/100,uncertainCount:h.uncertainCount,classificationDifference:(h.rawMovement-(h.income-h.expense-h.spending-h.savings+h.internalMovement+h.financingMovement))/100};
-  return {household,month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,...financial,expense:p.expense/100,fixedExpense:p.fixedExpense/100,savings:p.savings/100,savingsIn:p.savingsIn/100,savingsOut:p.savingsOut/100,protectedMovement:p.protectedMovement/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,rawMovement:p.rawMovement/100,internalMovement:(p.internalMovement+p.savingsTransferMovement)/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,paymentMovement:(p.rawMovement-p.protectedMovement)/100,uncertainCount:p.uncertainCount,uncertainMovement:p.uncertainMovement/100};
+  return {household,month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,...financial,expense:p.expense/100,fixedExpense:p.fixedExpense/100,savings:p.savings/100,savingsIn:p.savingsIn/100,savingsOut:p.savingsOut/100,protectedMovement:p.protectedMovement/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,rawMovement:p.rawMovement/100,internalMovement:(p.internalMovement+p.savingsTransferMovement)/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,paymentMovement:(p.rawMovement-p.protectedMovement)/100,uncertainCount:p.uncertainCount,uncertainMovement:p.uncertainMovement/100,uncertainAbsolute:p.uncertainAbsolute/100};
  });
  const snapshot=state.lastFetch?.to||null;
  const usable=bank?.enabled&&bank.bookedTotal!==null&&Number.isFinite(bank.bookedTotal)&&snapshot&&bank.accounts?.length===bank.expectedCount&&bank.accounts.every(a=>a.booked?.date===snapshot);
@@ -2408,7 +2408,7 @@ function accountingPeriod(state,archive,ledger,info,range,bank,combined,view,ana
  const coverageComplete=coversSpendingRange(archive.blocks||[],range.from,snap.date,monthAt,monthIndex,cycleDay),manualCount=all.filter(r=>r.accountingManual).length;
  const openingVerified=coverageComplete&&!manualCount&&!result.pendingBank.credits&&!result.pendingBank.debits&&!result.pendingBank.futureBooked?.count&&!result.pendingBank.ambiguous&&result.difference===0&&!!opening.anchoredAt&&opening.anchoredAt!==snap.fetchedAt;
  const plan=(state.accountingPlans||[]).find(x=>x.from===range.from);
- return {...result,uncertainCount:p.uncertainCount,uncertainMovement:p.uncertainMovement,source:opening.source,from:range.from,to:snap.date,fetchedAt:snap.fetchedAt,otherIncome,coverageComplete,reservationKnown:result.bankHolds!==null,openingVerified,manualCount,importIssues:accountingIssueSummary(state,{from:range.from,to:snap.date}),originalPlan:plan?{observedAt:plan.observedAt,expectedIncome:plan.items.filter(r=>r.kind==="income").reduce((n,r)=>n+r.expected,0),expectedExpense:plan.items.filter(r=>r.kind==="expense").reduce((n,r)=>n+r.expected,0),expectedSavings:plan.items.filter(r=>r.kind==="savings").reduce((n,r)=>n+r.expected,0)}:null};
+ return {...result,uncertainCount:p.uncertainCount,uncertainMovement:p.uncertainMovement,uncertainAbsolute:p.uncertainAbsolute,source:opening.source,from:range.from,to:snap.date,fetchedAt:snap.fetchedAt,otherIncome,coverageComplete,reservationKnown:result.bankHolds!==null,openingVerified,manualCount,importIssues:accountingIssueSummary(state,{from:range.from,to:snap.date}),originalPlan:plan?{observedAt:plan.observedAt,expectedIncome:plan.items.filter(r=>r.kind==="income").reduce((n,r)=>n+r.expected,0),expectedExpense:plan.items.filter(r=>r.kind==="expense").reduce((n,r)=>n+r.expected,0),expectedSavings:plan.items.filter(r=>r.kind==="savings").reduce((n,r)=>n+r.expected,0)}:null};
 }
 function rememberAccountingOpening(state,archive,bank){
  const snap=accountingBank(state,bank);if(!snap)return;
