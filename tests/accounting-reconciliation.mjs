@@ -178,7 +178,13 @@ function runAccountingRegression(backend,frontend){
  check("Closed history never substitutes a stale date",()=>{const p={...periods[0],closingBalance:{date:"2026-02-26",free:100}};eq(display.periodBalanceResult(p,{}),null);});
  check("Estimated balances and current booked balances are identified",()=>{eq(display.historySaldoLabel({...periods[0],closingBalance:{estimated:true}}),"Beregnet saldo");eq(display.historySaldoLabel(periods[1]),"Bogført nu");});
  check("Historical totals are not overwritten by selected-month accounting",()=>{eq(backend.includes("if(accounting){const p=bankHistory.periods.find"),false);});
- check("Annual total expense includes variable spending",()=>{eq(frontend.includes('money(annual.expense+annual.spending)'),true);eq(frontend.includes("Heraf forbrug"),true);});
+ const annualFns=extract(frontend,"historyAnnualTotals",'\nlet selectedResultMonth');
+ const annualTotals=new Function("cents",annualFns+"\nreturn historyAnnualTotals;")(minor);
+ const annualRow={bankBased:true,spendingKnown:true,income:100,expense:60,spending:30,savings:5,gifts:10,otherReceipts:20,result:35,rawMovement:50,futureMovement:7,financingMovement:40,protectedMovement:5,uncertainCount:1};
+ check("Annual totals retain true income and bridge other receipts to bank movement",()=>{const a=annualTotals([annualRow]);eq(a.income,10000);eq(a.otherReceipts,3000);eq(a.totalExpense,9000);eq(a.result,3500);eq(a.otherMovement,1500);eq(a.raw,5000);eq(a.result+a.otherMovement,a.raw);eq(a.remaining,-3000);eq(a.future,700);eq(a.mismatch,false);eq(a.uncertain,true);});
+ check("Annual totals combine periods in integer cents and handle released savings",()=>{const a=annualTotals([annualRow,{...annualRow,income:0,expense:0,spending:0,savings:-12.34,gifts:0,otherReceipts:0,result:12.34,rawMovement:12.34,futureMovement:0,financingMovement:0,protectedMovement:0}]);eq(a.savings,-734);eq(a.result,4734);eq(a.raw,6234);eq(a.otherMovement,1500);});
+ check("Annual totals never invent missing bank information",()=>{const a=annualTotals([{...annualRow,otherReceipts:undefined}]);eq(a.otherReceipts,null);eq(a.result,null);eq(a.otherMovement,null);eq(annualTotals([]).income,null);eq(annualTotals([{...annualRow,spendingKnown:false}]).totalExpense,null);eq(annualTotals([{...annualRow,bankBased:false}]).raw,null);});
+ check("Annual summary exposes mismatched period results rather than silently accepting them",()=>{eq(annualTotals([{...annualRow,result:34}]).mismatch,true);eq(frontend.includes('signedAmount("yearBankMovement",annual.raw)'),true);eq(frontend.includes("Heraf forbrug"),true);});
  return tests;
 }
 
