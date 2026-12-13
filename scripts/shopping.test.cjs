@@ -112,3 +112,37 @@ test("scheduled refresh only uses known products and Thursday/Sunday offers",asy
  const sunday=await runScheduled("fake",new Date("2026-12-13T05:00:00Z"),deps);
  assert.equal(sunday.shelf.length,5);assert.equal(called.filter(x=>x==="prej").length,1);assert.equal(called.at(-1),"finish");
 });
+
+test("owner discovery spends one pull only after the fixed ticket query is claimed", async t => {
+ const handler = require("../api/shopping-discovery.js");
+ const previous = process.env.PREJ_API_KEY;
+ process.env.PREJ_API_KEY = "test-key";
+ t.after(() => {
+  if (previous === undefined) delete process.env.PREJ_API_KEY;
+  else process.env.PREJ_API_KEY = previous;
+ });
+ let claimed = false;
+ const urls = [];
+ t.mock.method(global, "fetch", async (url, opts) => {
+  urls.push(url);
+  if (url.includes("/rpc/")) {
+   const query = claimed ? null : "kyllingebryst";
+   claimed = true;
+   return Response.json(query);
+  }
+  assert.equal(new URL(url).searchParams.get("q"), "kyllingebryst");
+  assert.equal(opts.headers.Authorization, "Bearer test-key");
+  return Response.json({total: 0, products: []});
+ });
+ const res = {setHeader(){}, status(code){this.code=code;return this}, end(){}, json(data){this.data=data}};
+ const req = {method:"POST", headers:{}, body:{query:"unapproved"}};
+ await handler(req,res);
+ assert.equal(res.code,403);
+ assert.equal(urls.length,0);
+ req.headers.authorization = "Bearer " + "a".repeat(64);
+ await handler(req,res);
+ assert.deepEqual(res.data,{query:"kyllingebryst", total:0, rows:[]});
+ await handler(req,res);
+ assert.equal(res.code,403);
+ assert.equal(urls.filter(u => u.startsWith("https://api.prej.app/")).length,1);
+});
