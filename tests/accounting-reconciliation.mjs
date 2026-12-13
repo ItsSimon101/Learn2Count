@@ -126,6 +126,13 @@ function runAccountingRegression(backend,frontend){
   const incomplete={...future,pendingBankSnapshot:{...future.pendingBankSnapshot,futureComplete:false}};
   eq(lib.accountingOpening(incomplete,archive,bank,range,snap).amount,null);
  });
+ check("Rådata exposes every manual non-income classification",()=>{
+  const raw=extract(frontend,"rawPlacementHtml","\nasync function rawAssignClick");
+  const render=new Function("safe",raw+"\nreturn rawPlacementHtml;")(x=>String(x));
+  const options=[{value:"released-savings",label:"Frigivet opsparing"},{value:"gift",label:"Gave modtaget"},{value:"internal-transfer",label:"Intern overførsel"}];
+  const result=render({id:"test",placement:{options}});
+  for(const opt of options)eq(result.includes('value="'+opt.value+'"'),true);
+ });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
   eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
