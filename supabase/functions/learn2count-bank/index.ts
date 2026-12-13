@@ -793,7 +793,7 @@ function namedProvisionalIncome(state,rows,source){
 function namedIncomeEntries(state,entries,accounting){
  const out=new Map();
  for(const r of entries||[])if(r.kind==="extra-income"&&r.amount>0&&state.accountingClasses?.[r.id]?.kind==="extra-income")out.set(r.id,{id:r.id,name:state.accountingClasses[r.id].name||r.label||"Engangsindtægt",amount:r.amount,date:r.date,source:"booked"});
- for(const r of accounting?.pendingBank?.namedIncome||[])if(!out.has(r.id))out.set(r.id,r);
+ for(const r of accounting?.pendingBank?.namedIncome||[])if(!out.has(r.id))out.set(r.id,{...r,awaiting:r.source==='pending'});
  return [...out.values()].sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
 }
 
@@ -885,11 +885,13 @@ function applyPendingBank(result,p){
  const reserved=result.reserved===null?(p.debits||null):Math.max(result.reserved,p.effectiveDebits??p.debits);
  const future=p.futureBooked||{credits:0,debits:0,count:0,complete:false};
  const spending=reserved===null?null:result.bookedSpending+reserved+future.debits;
- const allowance=result.allowance===null?null:result.allowance+p.credits+future.credits;
+ // PDNG credits are not received income unless independently supported by available cash.
+ const receivedPending=Math.max(0,Math.min(p.credits||0,p.availableCredit||0));
+ const allowance=result.allowance===null?null:result.allowance+receivedPending+future.credits;
  const calculated=allowance===null||spending===null?null:allowance-spending;
- const current=result.current===null?null:result.current+p.availableCredit;
+ const current=result.current===null?null:result.current+receivedPending;
  const provisionalDifference=current===null||calculated===null?null:current-calculated;
- return {...result,bookedAllowance:result.allowance,bookedDifference:result.difference,bankHolds:result.reserved,reserved,spending,allowance,calculated,current,provisionalDifference,pendingBank:p};
+ return {...result,bookedAllowance:result.allowance,bookedDifference:result.difference,bankHolds:result.reserved,reserved,spending,allowance,calculated,current,provisionalDifference,pendingBank:{...p,receivedCredits:receivedPending,unavailableCredits:Math.max(0,(p.credits||0)-receivedPending)}};
 }
 
 async function collectBudget(u:string,months:number,state:any={}){
@@ -1317,7 +1319,7 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean,includePla
  const currentRange=selected===info.currentMonth?(info.ready?info.periods.find(p=>p.month===selected&&p.open):{from:monthAt(monthIndex(today)),to:today}):null;
  const currentCashContext=currentRange&&d.state.spendingEnabled?periodCashContext(d.state,archive,ledger,info,today,result,analysis,bank,currentRange,spendView(d.state,archive.rows,ledger,currentRange,analysis),result.projection,true,true):null;
  const accounting=currentCashContext?.accounting||null,budgetCashTrace=currentCashContext?.moneyTrace||null;
- if(accounting){const p=bankHistory.periods.find(p=>p.from===accounting.from&&p.open);if(p){p.income=(accounting.income+(accounting.pendingBank?.credits||0)+(accounting.pendingBank?.futureBooked?.credits||0))/100;p.expense=accounting.expense/100;p.savings=accounting.savingsNet/100;p.savingsIn=accounting.savingsDeposited/100;p.savingsOut=accounting.savingsReleased/100;p.spending=(accounting.spending??accounting.bookedSpending)/100;p.result=(accounting.income+(accounting.pendingBank?.credits||0)+(accounting.pendingBank?.futureBooked?.credits||0)-accounting.expense-accounting.savingsNet-(accounting.spending??accounting.bookedSpending)+accounting.otherMovement)/100;}}
+ if(accounting){const p=bankHistory.periods.find(p=>p.from===accounting.from&&p.open);if(p){p.income=(accounting.income+(accounting.pendingBank?.receivedCredits||0)+(accounting.pendingBank?.futureBooked?.credits||0))/100;p.expense=accounting.expense/100;p.savings=accounting.savingsNet/100;p.savingsIn=accounting.savingsDeposited/100;p.savingsOut=accounting.savingsReleased/100;p.spending=(accounting.spending??accounting.bookedSpending)/100;p.result=(accounting.income+(accounting.pendingBank?.receivedCredits||0)+(accounting.pendingBank?.futureBooked?.credits||0)-accounting.expense-accounting.savingsNet-(accounting.spending??accounting.bookedSpending)+accounting.otherMovement)/100;}}
  const sourceNames=rawState.netSourceNames||{};
  for(const a of view.agreements){const label=sourceNames[a.id];if(a.derived&&typeof label==="string"&&label.trim()&&label.length<=100){a.name=label;const row=result.rows.find(r=>r.id===a.id);if(row)row.name=label;}}
  const privateRows=new Map(archive.rows.filter(r=>privatePurchaseMask(d.state,r.id)!==null).map(r=>[r.id,r]));
