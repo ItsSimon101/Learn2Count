@@ -234,14 +234,10 @@ function rawPlacementHtml(r){
  if(r.hidden||!r.id)return "";
  const p=r.placement;
  if(!p)return '<div class="raw-bank-meta">Tilhører: afventer import</div>';
- const opts=[];
- if(p.cash){
-  if(p.cash.current!=="default")opts.push(["default","Gendan automatisk placering"]);
-  if(p.cash.kind==="extra-income")opts.push(["extra-income","Engangsindtægt"]);
-  if(p.cash.kind==="spending"&&p.cash.current!=="spending")opts.push(["spending","Registrér som forbrug"]);
- }
- if(p.category!==null&&p.category!==undefined)for(const cat of rawData?.categories||[])if(cat!==p.category&&!(cat==="Ikke forbrug"&&p.cash?.current==="spending"))opts.push(["category:"+cat,cat==="Ikke forbrug"?cat:"Forbrug · "+cat]);
- return '<div class="raw-placement"><span class="raw-bank-meta">Tilhører: '+safe(p.label)+(p.waiting?' · afventer import':'')+'</span>'+(opts.length?'<details><summary class="raw-bank-meta">Ændr</summary><div class="raw-assign-controls"><select aria-label="Placering" data-raw-choice><option value="">Vælg placering</option>'+opts.map(([v,l])=>'<option value="'+safe(v)+'">'+safe(l)+'</option>').join("")+'</select><button type="button" data-raw-assign="'+safe(r.id)+'">Gem</button></div></details>':"")+'</div>';
+ const opts=p.options||[];
+ const groups=[["Indtægter",opts.filter(o=>o.value==="extra-income"||o.label.startsWith("Fast indtægt"))],["Personlige bidrag",opts.filter(o=>o.label.startsWith("Personligt bidrag"))],["Budget",opts.filter(o=>o.value==="single"||o.value==="nonspending"||o.label.startsWith("Fast udgift"))],["Forbrug",opts.filter(o=>o.value.startsWith("category:"))],["Nulstil",opts.filter(o=>o.value==="default")]];
+ const options=groups.filter(g=>g[1].length).map(([label,rows])=>'<optgroup label="'+safe(label)+'">'+rows.map(o=>'<option value="'+safe(o.value)+'">'+safe(o.label.replace(/^Forbrug · |^Personligt bidrag · |^Fast indtægt · |^Fast udgift · /,""))+'</option>').join("")+'</optgroup>').join("");
+ return '<div class="raw-placement"><span class="raw-bank-meta">Tilhører: '+safe(p.label)+(p.waiting?' · afventer import':'')+'</span>'+(opts.length?'<details><summary class="raw-bank-meta">Ændr placering</summary><div class="raw-assign-controls"><select aria-label="Placering" data-raw-choice><option value="">Vælg placering</option>'+options+'</select><button type="button" data-raw-assign="'+safe(r.id)+'">Gem</button></div></details>':"")+'</div>';
 }
 async function rawAssignClick(b){
  if(!user||rawBusy||!rawData)return;
@@ -249,7 +245,7 @@ async function rawAssignClick(b){
  if(!v)return;
  const id=b.dataset.rawAssign,category=v.startsWith("category:")?v.slice(9):null,kind=category?"category":v;
  let name=null;
- if(kind==="extra-income"){name=window.prompt("Navn på engangsindtægten","Gave");if(name===null)return;}
+ if(kind==="extra-income"||kind==="single"){const row=rawData.accounts.flatMap(a=>a.groups.flatMap(g=>g.rows)).find(r=>r.id===id);name=window.prompt(kind==="extra-income"?"Navn på engangsindtægten":"Navn på enkeltudgiften",row?.text||"");if(name===null)return;}
  const uid=user.id,g=rawGeneration;
  rawBusy=true;b.disabled=true;$("rawRefresh").disabled=true;$("rawStatus").textContent="Gemmer placering…";
  try{
@@ -262,7 +258,7 @@ async function rawAssignClick(b){
   if(user?.id!==uid||g!==rawGeneration||page!=="rawdata")return;
   const q=$("rawSearch")?.value||"";
   rawBusy=false;await openRawBank();
-  if(user?.id===uid&&page==="rawdata"&&rawGeneration===g+1&&rawData){const search=$("rawSearch");if(search&&q){search.value=q;search.oninput?.();}$("rawStatus").textContent=syncFailed?"Placering gemt. Synkronisér Budget for at opdatere regnskabet.":"Placering gemt. Se engangsindtægter i Budget." ;}
+  if(user?.id===uid&&page==="rawdata"&&rawGeneration===g+1&&rawData){const search=$("rawSearch");if(search&&q){search.value=q;search.oninput?.();}$("rawStatus").textContent=syncFailed?"Placering gemt. Synkronisér Budget for at opdatere regnskabet.":result.waiting?"Placering gemt · anvendes ved import.":"Placering gemt i regnskabet.";}
  }catch(e){if(user?.id===uid&&g===rawGeneration&&page==="rawdata")$("rawStatus").textContent=e.message||"Kunne ikke gemme placeringen.";}
  finally{if(user?.id===uid&&g===rawGeneration){rawBusy=false;b.disabled=false;$("rawRefresh").disabled=false;}}
 }
