@@ -257,9 +257,12 @@ async function rawAssignClick(b){
   if(user?.id!==uid)return;
   budgetData=null;spendData=null;
   if(g!==rawGeneration||page!=="rawdata")return;
+  let syncFailed=false;
+  if(result.needsSync){$("rawStatus").textContent="Placering gemt. Synkroniserer regnskabet…";try{const fresh=await bankCall("budget_sync",{month:null,months:1});if(user?.id===uid)budgetData=fresh;}catch{syncFailed=true;}}
+  if(user?.id!==uid||g!==rawGeneration||page!=="rawdata")return;
   const q=$("rawSearch")?.value||"";
   rawBusy=false;await openRawBank();
-  if(user?.id===uid&&page==="rawdata"&&rawGeneration===g+1&&rawData){const search=$("rawSearch");if(search&&q){search.value=q;search.oninput?.();}$("rawStatus").textContent=result.waiting?"Placering gemt · anvendes ved import.":"Placering gemt.";}
+  if(user?.id===uid&&page==="rawdata"&&rawGeneration===g+1&&rawData){const search=$("rawSearch");if(search&&q){search.value=q;search.oninput?.();}$("rawStatus").textContent=syncFailed?"Placering gemt. Synkronisér Budget for at opdatere regnskabet.":"Placering gemt. Se engangsindtægter i Budget." ;}
  }catch(e){if(user?.id===uid&&g===rawGeneration&&page==="rawdata")$("rawStatus").textContent=e.message||"Kunne ikke gemme placeringen.";}
  finally{if(user?.id===uid&&g===rawGeneration){rawBusy=false;b.disabled=false;$("rawRefresh").disabled=false;}}
 }
@@ -1131,6 +1134,12 @@ function accountingSummary(a){
  if(a.reserved>0&&a.pendingExpense>0)extra+='<p class="muted budget-small">Bankreservationer er opgjort samlet. Eventuelt overlap med reserverede faste udgifter er endnu ikke identificeret.</p>';
  return h+'<details class="agreement-detail"><summary class="panel-summary">Se regnskabet</summary>'+line("Startsaldo",a.opening)+line("Modtagne nettoindtægter",a.income,"positive")+line("Bogførte udgifter",-a.expense,"negative")+line("Heraf øvrige indtægter",a.otherIncome)+line("Nettoopsparing",-a.savingsNet)+line("Indsat på opsparing",a.savingsDeposited)+line("Frigivet fra opsparing",a.savingsReleased)+line("Andre nettobevægelser",a.otherMovement)+line("Resterende faste udgifter",-a.pendingExpense)+line("Resterende opsparing",-a.pendingSavings)+line("Periodens rådighedsbeløb inkl. foreløbige posteringer",a.allowance)+line("Bogført forbrug",-a.bookedSpending,"negative")+line("Reservationer",a.reserved===null?null:-a.reserved)+line("Beregnet rådighedsbeløb",a.calculated)+line("Uafstemt difference",difference,difference?"negative":"")+extra+'</details>';
 }
+function namedIncomeHtml(d){
+ const rows=d.namedIncome||[];
+ if(!rows.length)return "";
+ const total=rows.reduce((n,r)=>n+r.amount,0);
+ return '<div class="card budget-pad"><div class="sectionhead"><h2>Engangsindtægter</h2><strong class="positive">'+money(total)+'</strong></div>'+rows.map(r=>'<div class="evidence-row"><div><strong>'+safe(r.name)+'</strong><span class="muted budget-small">'+safe(r.date?rawDate(r.date):"")+(r.source==="future-booked"?" · Bogført med senere dato":r.source==="pending"?" · Foreløbig":"")+'</span></div><strong class="positive">'+money(r.amount)+'</strong></div>').join("")+'</div>';
+}
 function accountingControls(d){
  const a=d.accounting;if(!a)return "";
  const items=d.accountingEntries||[],manual=d.accountingManuals||[],accounts=d.accountingAccounts||[];
@@ -1181,7 +1190,7 @@ function renderBudget(){
  for(const r of items){const a=d.agreements.find(x=>x.id===r.id);if(r.hasPrivate){h+='<div class="agreement-detail"><div class="evidence-row"><strong>Privat betalingsaftale</strong><strong>••• kr.</strong></div></div>';continue;}h+='<details class="agreement-detail"><summary class="agreement-summary"><div><strong>'+safe(r.name)+'</strong><span class="muted budget-small">'+(r.method==="net"?"Løbende nettoindbetalinger":budgetCadence(r.cadence))+'</span></div><div class="agreement-value"><strong class="'+(r.kind==="income"?"positive":r.kind==="expense"?"negative":"saving")+'">'+money(cents(r.actual??r.expected))+'</strong><span class="muted budget-small">'+(r.method==="net"?"Netto til dato":r.uncertain?"Usikker":r.actual===null?"Afventer":"Betalt")+'</span></div></summary><div class="agreement-body"><div class="muted">'+(r.method==="net"?"Indbetalinger minus tilbageførsler: "+money(cents(r.actual??0)):"Forventet: "+money(cents(r.expected))+" · Faktisk: "+(r.actual===null?"Afventer":money(cents(r.actual))))+'</div>'+evidenceHtml(r.method==="net"?netPeriodEvidence(a,d):a)+(r.method==="net"&&a?'<div class="actions"><button data-net-edit="'+d.agreements.indexOf(a)+'"'+disabled+'>'+(a.derived?"Navngiv indtægtskilde":"Redigér indtægtskilde")+'</button></div>':"")+'</div></details>';}
  return h+'</div>';};
  h+=agreementSection("Indtægter",rows.filter(r=>r.kind==="income"));
- if(isCurrent)h+=accountingControls(d);
+ if(isCurrent)h+=namedIncomeHtml(d)+accountingControls(d);
  h+=netEditorHtml(d,disabled);
  h+=agreementSection("Faste udgifter",rows.filter(r=>r.kind==="expense"));
  if(rows.some(r=>r.kind==="savings"))h+=agreementSection("Fast opsparing",rows.filter(r=>r.kind==="savings"));
