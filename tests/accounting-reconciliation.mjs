@@ -185,7 +185,13 @@ function runAccountingRegression(backend,frontend){
  check("Closed history never substitutes a stale date",()=>{const p={...periods[0],closingBalance:{date:"2026-02-26",free:100}};eq(display.periodBalanceResult(p,{}),null);});
  check("Estimated balances and current booked balances are identified",()=>{eq(display.historySaldoLabel({...periods[0],closingBalance:{estimated:true}}),"Beregnet saldo");eq(display.historySaldoLabel(periods[1]),"Bogført nu");});
  check("Historical totals are not overwritten by selected-month accounting",()=>{eq(backend.includes("if(accounting){const p=bankHistory.periods.find"),false);});
- check("Annual total expense includes variable spending",()=>{eq(frontend.includes('money(annual.expense+annual.spending)'),true);eq(frontend.includes("Heraf forbrug"),true);});
+ const annualFns=extract(frontend,"historyAnnualTotals",'\nlet selectedResultMonth');
+ const annualTotals=new Function("cents",annualFns+"\nreturn historyAnnualTotals;")(minor);
+ const annualRow={bankBased:true,flowNet:3500,futureMovement:7,income:1,expense:1,spending:1,household:{income:100,expense:60,spending:30,savings:5,gifts:10,otherReceipts:20,releasedCapital:0,rawMovement:50,financingMovement:40,internalMovement:-25,uncertainCount:1}};
+ check("Annual totals use all shared accounts, not the current payment scope",()=>{const a=annualTotals([annualRow]);eq(a.income,10000);eq(a.otherReceipts,3000);eq(a.receipts,13000);eq(a.totalExpense,9000);eq(a.result,3500);eq(a.otherMovement,1500);eq(a.raw,5000);eq(a.remaining,0);eq(a.future,700);eq(a.mismatch,false);eq(a.uncertain,true);});
+ check("Released savings are included exactly once; aggregate cents reconcile",()=>{const a=annualTotals([annualRow,{...annualRow,flowNet:1234,futureMovement:0,household:{income:0,expense:0,spending:0,savings:-12.34,gifts:0,otherReceipts:0,releasedCapital:12.34,rawMovement:12.34,financingMovement:0,internalMovement:0}}]);eq(a.adjustedSavings,500);eq(a.receipts,14234);eq(a.result,4734);eq(a.raw,6234);eq(a.result+a.otherMovement,a.raw);eq(a.mismatch,false);});
+ check("Missing household bank totals never become invented zeroes",()=>{const a=annualTotals([{...annualRow,household:{...annualRow.household,otherReceipts:undefined}}]);eq(a.receipts,null);eq(a.result,null);eq(a.otherMovement,null);eq(annualTotals([]).income,null);eq(annualTotals([{...annualRow,household:null}]).raw,null);});
+ check("Annual summary exposes mismatches instead of hiding them in a residual",()=>{eq(annualTotals([{...annualRow,household:{...annualRow.household,rawMovement:49}}]).mismatch,true);eq(annualTotals([{...annualRow,flowNet:3400}]).mismatch,true);eq(frontend.includes('amount("yearBankMovement",annual.raw)'),true);eq(frontend.includes("Heraf forbrug"),true);});
  return tests;
 }
 
