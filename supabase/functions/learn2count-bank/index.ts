@@ -1734,14 +1734,14 @@ function ledgerRefunds(ledger,analysis){return ledger;}
 function countedSpending(r){return !r.excluded&&!r.alreadyBudgeted;}
 
 function actualPeriodAmounts(p,adjustments,minor,historicalReporting){
- // The monthly spending figure is exactly the same net sum as Forbrug.
- // Retain the separately calculated cash classification as a diagnostic.
+ // Report the canonical booked classification; compare independently against Forbrug.
+ // A difference is evidence of a classification issue, never a balancing entry.
  const spending=p.spending,classificationDifference=spending-minor(p.total);
  const financial=historicalReporting(p.income,p.expense,p.savings,spending,p.rawMovement,adjustments,minor);
  return {...financial,spending:spending/100,classificationDifference:classificationDifference/100};
 }
 
-function periodSpendingHistory(state,archive,ledger,info,today,analysis){
+function periodSpendingHistory(state,archive,ledger,info,today,analysis,includeCountedIds=false){
  const blocks=archive.blocks||[];if(!blocks.length)return [];
  const start=blocks.map(b=>b.month).sort()[0];
  const periods=info.ready?info.periods.filter(p=>p.to>=start):Array.from({length:Math.min(24,monthIndex(today)-monthIndex(start)+1)},(_,i)=>{const month=monthAt(monthIndex(start)+i);return {month,from:month,to:month===monthAt(monthIndex(today))?today:cycleDay(monthAt(monthIndex(month)+1),-1),open:month===monthAt(monthIndex(today))};});
@@ -1752,7 +1752,7 @@ function periodSpendingHistory(state,archive,ledger,info,today,analysis){
   const complete=coversSpendingRange(blocks,p.from,p.to,monthAt,monthIndex,cycleDay);
   const view=spendView(state,archive.rows,ledger,p,analysis);
   const counted=view.rows.filter(countedSpending);
-  return {month:p.month,from:p.from,to:p.to,open:!!p.open,complete,total:counted.reduce((n,r)=>n+minor(r.amount),0)/100,countedIds:counted.map(r=>r.id)};
+  return {month:p.month,from:p.from,to:p.to,open:!!p.open,complete,total:counted.reduce((n,r)=>n+minor(r.amount),0)/100,...(includeCountedIds?{countedIds:counted.map(r=>r.id)}:{})};
  }).filter(Boolean);
 }
 
@@ -1781,7 +1781,7 @@ function historicalBalanceAt(state,archive,bank,date){
   const seen=new Map();
   for(const r of archive.rows||[]){
    if(r.date<from||r.date>snapshot)continue;
-   if(!r.id||!ids.has(r.accountId)||!Number.isFinite(r.amount))return null;
+   if(!r.id||!ids.has(r.accountId)||!Number.isFinite(r.amount)||r.accountingManual)return null;
    const identity=JSON.stringify([r.date,r.accountId,minor(r.amount)]);
    if(seen.has(r.id)){if(seen.get(r.id)!==identity)return null;continue;}seen.set(r.id,identity);
    // spendRecord uses positive amounts for debits, so reverse them.
@@ -1822,7 +1822,7 @@ function bookedClassifier(state,ledger,bank,analysis){
   if(r.accountingClass==="spending")return {bucket:"spending"};
   if(r.sharedBoundary||kind==="income")return {bucket:"income"};
   if(kind==="savings")return {bucket:"savings"};
-  if(counted?.has(r.id))return {bucket:"spending"};
+  if(counted?.has(r.id))return {bucket:"spending",uncertain:!r.externalExact&&(r.possibleInternal||r.transfer||internal.has(r.id))};
   if(kind==="expense")return {bucket:"expense",fixed:!m?.fromSpending&&(fixed.get(r.id)==="expense"||m?.recurring&&m.kind==="expense")};
   const link=linked.get(r.id);
   if(n>0&&((link&&!fin.has(link.original.id))||r.refund))return {bucket:"spending"};
@@ -1851,7 +1851,7 @@ function emptyBookedTotals(){
  return {income:0,expense:0,fixedExpense:0,savings:0,savingsIn:0,savingsOut:0,savingsTransferMovement:0,protectedMovement:0,spending:0,otherCredits:0,otherDebits:0,rawMovement:0,internalMovement:0,financingMovement:0,refundTiming:0,count:0,uncertainCount:0,uncertainMovement:0};
 }
 function historicalCash(state,archive,ledger,info,today,analysis,bank){
- const periods=periodSpendingHistory(state,archive,ledger,info,today,analysis);
+ const periods=periodSpendingHistory(state,archive,ledger,info,today,analysis,true);
  const classify=bookedClassifier(state,ledger,bank,analysis);
  const countedByPeriod=new Map(periods.map(p=>[p.month,new Set(p.countedIds||[])]));
  const rowsByPeriod=new Map(periods.map(p=>[p.month,{...p,...emptyBookedTotals()}]));
@@ -2372,12 +2372,12 @@ async function accountingEdit(u,d,input,conn){
  return await unifiedView(u,d,input.month,true);
 }
 
-function accountingPeriod(state,archive,ledger,info,range,bank,combined,view){
+function accountingPeriod(state,archive,ledger,info,range,bank,combined,view,analysis=null){
  const snap=accountingBank(state,bank);
  if(!snap||snap.date<range.from||snap.date>range.to)return null;
  const ids=new Set((bank.accounts||[]).map(a=>a.id)),all=[...new Map((archive.rows||[]).filter(r=>r.id&&ids.has(r.accountId)&&Number.isFinite(r.amount)&&r.date>=range.from&&r.date<=snap.date).map(r=>[r.id,r])).values()];
  const counted=new Set((view.rows||[]).filter(countedSpending).map(r=>r.id));
- const classify=bookedClassifier(state,ledger,bank,null),p=emptyBookedTotals();
+ const classify=bookedClassifier(state,ledger,bank,analysis),p=emptyBookedTotals();
  for(const r of all)applyBookedRow(p,r,classify(r,counted));
  const {income,expense,spending:bookedSpending,savings:savingsNet,savingsIn:savingsDeposited,otherCredits:otherIncome}=p;
  const otherMovement=p.financingMovement+p.internalMovement,rawMovement=p.rawMovement-p.protectedMovement;
@@ -2428,7 +2428,7 @@ function periodCashContext(state,archive,ledger,info,today,combined,analysis,ban
  const reserve=savingsProtection(state,bank),closing=periodBudget?historicalClosing(state,archive,bank,range,today):null;
  const daily=currentBudget?dailyBudget(cash,reserve,info,today,range):null;
  const moneyTrace=spendingMoneyTrace(state,ledger,rows,view,periodBudget?b:null,range,cashRange,cash,closing,reserve,minor,financingKeys,internalKeySet);
- const accounting=currentBudget?accountingPeriod(state,archive,ledger,info,range,bank,combined,cashView):null;
+ const accounting=currentBudget?accountingPeriod(state,archive,ledger,info,range,bank,combined,cashView,analysis):null;
  return {cashRange,cashBlocks,cashView,cash,reserve,closing,daily,moneyTrace,accounting};
 }
 
