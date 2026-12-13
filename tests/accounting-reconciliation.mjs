@@ -201,13 +201,13 @@ function runAccountingRegression(backend,frontend){
  const cs={savingsDesignationHistory:[{accountId:"save",from:"2026-01-01"}],agreements:[{kind:"income",samples:[{key:"salary"}]},{kind:"expense",samples:[{key:"rent"}]}],financing:["loan"],excludedAccountIds:["private"],lastFetch:{to:"2026-02-28"},pendingBankSnapshot:{date:"2026-02-28",futureComplete:true,futureBooked:[{ref:"booked-later",accountId:"pay",booking:"2026-03-01",amount:10000}]}};
  const cb={enabled:true,bookedTotal:28900,expectedCount:2,accounts:[{id:"pay",booked:{date:"2026-02-28",amount:26200}},{id:"save",booked:{date:"2026-02-28",amount:2700}}]};
  const blocks=["2025-12-01","2026-01-01","2026-02-01"].map(month=>({month,requestedFrom:month,checkedThrough:"2026-02-28",skipped:0,unidentified:0}));
- const annual=(rs=cr,bs=blocks,s=cs,b=cb,today="2026-02-28")=>calendarLib.calendarYearHistory(s,{rows:rs,blocks:bs},{rows:[]},today,{links:new Map()},b);
+ const annual=(rs=cr,bs=blocks,s=cs,b=cb,today="2026-02-28")=>calendarLib.calendarYearHistory(s,{rows:rs,blocks:bs},{rows:[]},today,{links:new Map()},b,"2025-01-01");
  const y=(report=annual())=>report.years.find(x=>x.year==="2026");
  check("YTD begins January 1 independently of salary-day cycles and excludes other years",()=>{const r=annual();eq(y(r).from,"2026-01-01");eq(y(r).to,"2026-02-28");eq(y(r).totals.income,1000000);eq(y(r).totals.count,11);eq(r.years[0].totals.income,32100);eq(r.years[0].complete,false);eq(y(r).months.length,2);});
  check("Year result = allowance minus savings minus consumption, not the bank balance",()=>{const t=y().totals;eq(t.income,1000000);eq(t.otherReceipts,110000);eq(t.expense,200000);eq(t.spending,300000);eq(t.totalExpense,500000);eq(t.allowance,910000);eq(t.savings,100000);eq(t.releasedSavings,50000);eq(t.netSavings,50000);eq(t.result,510000);eq(t.incomeLessExpenses,500000);});
  check("Gifts, unknown receipts, released savings and financing never become earned income",()=>{const t=y().totals;eq(t.gifts,50000);eq(t.otherCredits,10000);eq(t.financingMovement,2000000);eq(t.income,1000000);eq(t.movement,2580000);eq(t.internalMovement,0);eq(t.netInternalSavings,70000);eq(t.difference,0);eq(t.result+t.netInternalSavings+t.internalMovement+t.financingMovement,t.movement);});
  check("Month totals exactly aggregate to the year and both savings transfer legs cancel in raw cash",()=>{const r=y();eq(r.months[0].totals.result,460000);eq(r.months[1].totals.result,50000);for(const k of Object.keys(r.totals))eq(r.months.reduce((sum,m)=>sum+m.totals[k],0),r.totals[k]);});
- check("Future-booked snapshot movement is separate and derived opening is not independent proof",()=>{const b=y().bank;eq(b.opening,300000);eq(b.closing,2890000);eq(b.future,10000);eq(b.difference,0);eq(b.independentlyVerified,false);eq(b.openingSource,"reconstructed");});
+ check("Future-booked snapshot movement is separate and derived opening is not independent proof",()=>{const b=y().bank;eq(b.opening,300000);eq(b.closing,2880000);eq(b.future,0);eq(b.difference,0);eq(b.independentlyVerified,false);eq(b.openingSource,"reconstructed");});
  check("Missing months and incomplete coverage are not silently replaced with zero",()=>{const r=y(annual(cr.filter(r=>r.date>="2026-02-01"),blocks.filter(b=>b.month==="2026-02-01")));eq(r.complete,false);eq(r.months[0].totals,null);eq(r.coverageFrom,"2026-02-01");eq(r.bank.opening,null);const empty=y(annual([],[]));eq(empty.totals,null);eq(empty.months[0].totals,null);const zero=y(annual([],blocks));eq(zero.months[0].totals.income,0);eq(zero.months[0].complete,true);});
  check("Partial first month and stale last month retain known figures with explicit coverage",()=>{const altered=blocks.map(b=>b.month==="2026-01-01"?{...b,requestedFrom:"2026-01-03"}:b.month==="2026-02-01"?{...b,checkedThrough:"2026-02-20"}:b);const r=y(annual(cr,altered));eq(r.complete,false);eq(r.coverageFrom,"2026-01-03");eq(r.coverageTo,"2026-02-20");eq(r.months[0].complete,false);eq(r.months[1].complete,false);eq(r.totals.income,1000000);});
  check("Duplicate identical records count once; conflicting duplicates are excluded and flagged",()=>{const dupe=cr.find(r=>r.id==="salary");eq(y(annual([...cr,dupe])).totals.income,1000000);const r=y(annual([...cr,{...dupe,amount:-10001}]));eq(r.complete,false);eq(r.totals.income,0);eq(r.months[0].complete,false);});
@@ -250,7 +250,7 @@ function runAccountingRegression(backend,frontend){
  check("Mobile navigation stays fixed at bottom without overscroll-driven offsets",()=>{eq(frontend.includes("html,body{overscroll-behavior-y:none}#app>.nav{position:fixed;top:auto;bottom:0"),true);eq(frontend.includes("nav-viewport-offset"),false);eq(frontend.includes("queueMobileNavViewport"),false);eq(frontend.includes("padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))"),true);});
 
  check("Annual headline is the observed balance, not a classified flow",()=>{
-  const r=y(),b=r.bank;eq(r.totals.result,510000);eq(b.closing,2890000);eq(b.calculatedClosing,2890000);eq(b.difference,0);eq(b.asOf,"2026-02-28");eq(b.closingSource,"bank-snapshot");eq(r.months.at(-1).closing,b.closing);
+  const r=y(),b=r.bank;eq(r.totals.result,510000);eq(b.closing,2880000);eq(b.calculatedClosing,2880000);eq(b.difference,0);eq(b.asOf,"2026-02-28");eq(b.closingSource,"history-adjusted");eq(r.months.at(-1).closing,b.closing);
  });
  check("Negative annual flow and positive cash balance reconcile including future-booked money",()=>{
   const fn=extract(backend,"calendarCashBridge","\nfunction calendarYearHistory"),bridge=new Function("minor",fn+"\nreturn calendarCashBridge;")(minor);
@@ -261,8 +261,8 @@ function runAccountingRegression(backend,frontend){
   const missing=bridge(t,null,{booked:7000},null,false);eq(missing.closing,700000);eq(missing.calculatedClosing,null);eq(missing.difference,null);
  });
  check("Unknown future booking or incomplete coverage never fabricates a reconstructed opening",()=>{
-  const r=y(annual(cr,blocks,{...cs,pendingBankSnapshot:undefined}));eq(r.bank.closing,2890000);eq(r.bank.opening,null);eq(r.bank.future,null);eq(r.bank.calculatedClosing,null);eq(r.months[0].closing,null);
-  const partial=y(annual(cr,blocks.filter(b=>b.month!=="2026-01-01")));eq(partial.bank.closing,2890000);eq(partial.bank.opening,null);eq(partial.bank.calculatedClosing,null);
+  const r=y(annual(cr,blocks,{...cs,pendingBankSnapshot:undefined}));eq(r.bank.closing,null);eq(r.bank.opening,null);eq(r.bank.future,null);eq(r.bank.calculatedClosing,null);eq(r.months[0].closing,null);
+  const partial=y(annual(cr,blocks.filter(b=>b.month!=="2026-01-01")));eq(partial.bank.closing,2880000);eq(partial.bank.opening,null);eq(partial.bank.calculatedClosing,null);
  });
  check("Stale snapshot limits current-year report to its real as-of date, excluding later transactions",()=>{
   const late=tx("late","2026-03-01",-400);const r=y(annual([...cr,late],blocks,cs,cb,"2026-03-02"));eq(r.to,"2026-02-28");eq(r.bank.asOf,"2026-02-28");eq(r.totals.income,1000000);eq(r.months.length,2);
@@ -272,9 +272,44 @@ function runAccountingRegression(backend,frontend){
  });
  check("Annual and monthly cash balances use the v3 report, with classified subtotal labeled separately",()=>{
   const fn=extract(frontend,"calendarYearData","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
-  eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v2"}},"2026"),null);eq(get({calendarHistory:annual()},"2026").bank.closing,2890000);
+  eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v2"}},"2026"),null);eq(get({calendarHistory:annual()},"2026").bank.closing,2880000);
   eq(frontend.includes('metric("Saldo",m.closing,"year-month-result")'),true);eq(frontend.includes('amount("yearResult",t?.result,true)'),false);
  });
+
+ check("Production history starts June 1 2026, retains opening money, then uses full years",()=>{
+  const rows=[tx("may","2026-05-31",-50000,{accountingClass:"extra-income"}),tx("jun","2026-06-01",-10000,{accountingClass:"extra-income"}),tx("jun-spend","2026-06-03",3000,{category:"Groceries"}),tx("jan","2027-01-01",-100,{accountingClass:"extra-income"})];
+  const bs=Array.from({length:9},(_,i)=>monthAt(monthIndex("2026-05-01")+i)).map(month=>({month,requestedFrom:month,checkedThrough:"2027-01-04",skipped:0,unidentified:0}));
+  const state={lastFetch:{to:"2027-01-04"},pendingBankSnapshot:{date:"2027-01-04",futureComplete:true,futureBooked:[]}};
+  const bank={enabled:true,bookedTotal:8100,expectedCount:1,accounts:[{id:"pay",booked:{date:"2027-01-04",amount:8100}}]};
+  const r=calendarLib.calendarYearHistory(state,{rows,blocks:bs},{rows:[]},"2027-01-04",{links:new Map()},bank);
+  eq(r.years.length,2);eq(r.years[0].from,"2026-06-01");eq(r.years[0].months.length,7);eq(r.years[0].totals.income,1000000);eq(r.years[0].bank.opening,100000);eq(r.years[0].bank.closing,800000);eq(r.years[0].bank.difference,0);
+  eq(r.years[1].from,"2027-01-01");eq(r.years[1].months.length,1);eq(r.years[1].bank.opening,800000);eq(r.years[1].bank.closing,810000);eq(r.years[1].bank.difference,0);
+ });
+ check("Scheduled future debit and credit excluded; actual past purchase pending or future BOOK included once",()=>{
+  const p={ref:"card-1",accountId:"pay",date:"2026-02-27",purchaseDate:"2026-02-27",booking:"2026-03-01",amount:-20000};
+  const q={ref:"card-2",accountId:"pay",date:"2026-02-28",purchaseDate:"2026-02-28",booking:"2026-03-02",amount:-30000};
+  const snapshot={date:"2026-02-28",futureComplete:true,futureBooked:[{ref:"bill",accountId:"pay",booking:"2026-03-01",amount:-10000},{ref:"future-income",accountId:"pay",booking:"2026-03-01",amount:40000},q],accounts:[{accountId:"pay",ok:true,invalid:0,rows:[p,q,{ref:"unknown",accountId:"pay",date:"2026-02-28",amount:-5000},{ref:"future-purchase",accountId:"pay",purchaseDate:"2026-03-01",amount:-9000}]}]};
+  const r=y(annual(cr,blocks,{...cs,pendingBankSnapshot:snapshot}));eq(r.totals.pendingSpending,50000);eq(r.totals.spending,350000);eq(r.totals.income,1000000);eq(r.bank.closing,2840000);eq(r.bank.calculatedClosing,2840000);eq(r.bank.difference,0);eq(r.months.at(-1).closing,r.bank.closing);
+  const onceBooked=y(annual([...cr,tx("card-1","2026-02-28",200,{category:"Groceries",purchaseDate:"2026-02-27"})],blocks,{...cs,pendingBankSnapshot:snapshot}));eq(onceBooked.totals.pendingSpending,30000);eq(onceBooked.totals.spending,350000);eq(onceBooked.bank.closing,2860000);
+ });
+ check("Purchase date requires real past purchase evidence, not merely booking or merchant category",()=>{
+  const src=extract(backend,"historyPurchaseDate","\nfunction futureBookedEntry"),fn=new Function("cardProbeEntry","spendMerchant",src+"\nreturn historyPurchaseDate;")(()=>({refs:[]}),()=>({category:"Dagligvarer"}));
+  const card={credit_debit_indicator:"DBIT",transaction_date:"2026-12-13",booking_date:"2026-12-15",remittance_information:["Kortkøb Netto"]};
+  eq(fn(card,"2026-12-14"),"2026-12-13");eq(fn({...card,transaction_date:undefined},"2026-12-14"),null);eq(fn({...card,transaction_date:"2026-12-15"},"2026-12-14"),null);eq(fn({...card,remittance_information:["Netto"]},"2026-12-14"),null);eq(fn({...card,remittance_information:["Kortbetaling forsikring"]},"2026-12-14"),null);eq(fn({...card,credit_debit_indicator:"CRDT"},"2026-12-14"),null);
+ });
+ check("A booked card purchase stays in its purchase month and closing balance when settling next month",()=>{
+  const r=y(annual([...cr,tx("month-end-card","2026-02-01",125,{category:"Groceries",purchaseDate:"2026-01-31"})]));eq(r.months[0].totals.spending,312500);eq(r.months[1].totals.spending,0);eq(r.totals.spending,312500);eq(r.bank.difference,0);
+ });
+ check("History rejects previous API and hides future payment bridge and active salary periods",()=>{
+  const fn=extract(frontend,"calendarYearData","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
+  eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v3"}},"2026"),null);eq(frontend.includes('yearLine("Fremtidigt bogført (netto)"'),false);eq(frontend.includes('yearLine("Fremtidigt daterede bevægelser"'),false);eq(frontend.includes('h.bankBased&&!h.open&&h.from&&h.to&&h.from>=from&&h.to<=to'),true);
+ });
+ check("Settlement retains the verified purchase date only on exact stable reference, account and amount",()=>{
+  const src=extract(backend,"historySettlementDate","\nfunction futureBookedEntry"),fn=new Function("minor",src+"\nreturn historySettlementDate;")(minor);
+  const old={ref:"a",accountId:"pay",purchaseDate:"2026-06-30",amount:-12500},state={pendingBankSnapshot:{futureBooked:[],accounts:[{accountId:"pay",ok:true,invalid:0,rows:[old]}]}};
+  eq(fn(state,{key:"a",date:"2026-07-01",amount:-125},"pay"),"2026-06-30");eq(fn(state,{key:"b",date:"2026-07-01",amount:-125},"pay"),null);eq(fn(state,{key:"a",date:"2026-07-01",amount:-126},"pay"),null);eq(fn(state,{key:"a",date:"2026-07-01",amount:-125},"other"),null);
+ });
+ check("Older bank snapshots without purchase evidence ask for a new sync rather than guessing",()=>{eq(y().pendingEvidenceComplete,false);});
  return tests;
 }
 

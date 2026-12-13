@@ -779,12 +779,35 @@ function accountingIssueSummary(state,range){
 
 // Pending transactions are a replaceable snapshot, never part of the booked archive.
 // Keep bank-confirmed future BOOK rows separate until their actual booking date.
+// An explicit past transaction date plus positive evidence of an ordinary
+// card purchase. Booking/value dates and merchant names alone are not evidence.
+function historyPurchaseDate(t,today){
+ if(t?.credit_debit_indicator!=="DBIT")return null;
+ const date=t.transaction_date;
+ if(typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today||!Number.isFinite(Date.parse(date))||new Date(date+"T00:00:00Z").toISOString().slice(0,10)!==date)return null;
+ const description=[...(Array.isArray(t.remittance_information)?t.remittance_information.filter(x=>typeof x==="string"):[]),t.creditor?.name,t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(x=>typeof x==="string").join(" ");
+ if(/\b(?:betalingsservice|pbs|direct debit|directdebit|standing order|scheduled|overførsel|overfoersel|transfer|husleje|rent payment|forsikring|insurance|billån|loan|afdrag|atm|cash withdrawal|kontanthævning|kontanthaevning)\b/i.test(description))return null;
+ const explicit=/\b(?:kortkøb|kortkoeb|kortbetaling|card purchase|card payment|pos purchase|pos payment|posd|posp)\b/i.test(description);
+ const card=cardProbeEntry(t);
+ if(!explicit&&card?.refs?.length!==1)return null;
+ const merchant=spendMerchant({name:description,party:typeof t.creditor?.name==="string"?t.creditor.name:""});
+ if(!explicit&&(!merchant.category||["Øvrigt","Ikke forbrug"].includes(merchant.category)))return null;
+ return date;
+}
+// Preserve proven purchase dates when the provider stops returning transaction_date
+// on settlement. Require the exact bank reference, account and signed amount.
+function historySettlementDate(state,r,accountId){
+ const snapshot=state.pendingBankSnapshot;
+ if(!snapshot||r.amount>=0)return null;
+ const matches=[...(snapshot.futureBooked||[]),...(snapshot.accounts||[]).filter(a=>a.ok&&!a.invalid&&a.accountId===accountId).flatMap(a=>a.rows||[])].filter(p=>p.ref===r.key&&p.accountId===accountId&&p.amount===minor(r.amount)&&typeof p.purchaseDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(p.purchaseDate)&&p.purchaseDate<=r.date);
+ const dates=[...new Set(matches.map(p=>p.purchaseDate))];return dates.length===1?dates[0]:null;
+}
 function futureBookedEntry(t,ah,account,today){
  if(t?.status!=="BOOK"||typeof t.booking_date!=="string"||t.booking_date<=today)return null;
  if(!/^\d{4}-\d{2}-\d{2}$/.test(t.booking_date)||!Number.isFinite(Date.parse(t.booking_date))||new Date(t.booking_date+"T00:00:00Z").toISOString().slice(0,10)!==t.booking_date)return false;
  const r=normalized(t,ah,account,today,t.booking_date);
  if(!r)return false;
- return {ref:r.key,accountId:hash("spend-account:"+ah),date:today,booking:r.date,amount:minor(r.amount),status:"BOOK"};
+ return {ref:r.key,accountId:hash("spend-account:"+ah),date:today,booking:r.date,amount:minor(r.amount),status:"BOOK",purchaseDate:historyPurchaseDate(t,today)};
 }
 // Named income is a breakdown of existing amounts, not an additional ledger movement.
 function namedProvisionalIncome(state,rows,source){
@@ -827,7 +850,7 @@ function pendingBankEntry(t,accountHash,today){
  const booking=valid(t.booking_date)?t.booking_date:null;
  const date=valid(t.transaction_date)&&t.transaction_date<=today?t.transaction_date:valid(t.value_date)&&t.value_date<=today?t.value_date:booking&&booking<=today?booking:today;
  const ref=typeof t.entry_reference==="string"&&t.entry_reference.trim()&&t.entry_reference.length<=2048?hash(JSON.stringify([accountHash,t.entry_reference])):null;
- return {accountId:hash("spend-account:"+accountHash),ref,date,booking,amount:dir==="DBIT"?-n:n,...(confirmedPendingLoan(t,n,ref)?{confirmedLoan:true}:{})};
+ return {accountId:hash("spend-account:"+accountHash),ref,date,booking,amount:dir==="DBIT"?-n:n,purchaseDate:historyPurchaseDate(t,today),...(confirmedPendingLoan(t,n,ref)?{confirmedLoan:true}:{})};
 }
 async function collectPendingBank(session,info,state,today){
  const excluded=excludedAccountIds(state);
@@ -843,7 +866,7 @@ async function collectPendingBank(session,info,state,today){
     const v=await eb("/accounts/"+a.uid+"/transactions?"+qs.toString());if(!Array.isArray(v?.transactions))throw Error("invalid");
     for(const t of v.transactions){
      const r=pendingBankEntry(t,ah,today);if(r===null){invalid++;continue;}if(r===false){invalid++;continue;}
-     if(r.ref){const p=refs.get(r.ref);if(p&&(p.amount!==r.amount||p.date!==r.date||p.booking!==r.booking))conflicts.add(r.ref);else if(!p)refs.set(r.ref,r);}else rows.push(r);
+     if(r.ref){const p=refs.get(r.ref);if(p&&(p.amount!==r.amount||p.date!==r.date||p.booking!==r.booking))conflicts.add(r.ref);else if(!p)refs.set(r.ref,r);else if(p.purchaseDate!==r.purchaseDate)p.purchaseDate=null;}else rows.push(r);
      if(rows.length+refs.size>1000)throw Error("limit");
     }
     continuation=typeof v.continuation_key==="string"&&v.continuation_key?v.continuation_key:null;
@@ -929,7 +952,7 @@ async function collectBudget(u:string,months:number,state:any={}){
    for(const original of v.transactions){
     if(original?.status!=="BOOK")continue;
     if(typeof original.booking_date==="string"&&original.booking_date>today){
-     if(!excludedAccountIds(state).has(hash("spend-account:"+ah))){const p=futureBookedEntry(original,ah,i+1,today);if(!p)futureInvalid++;else{const old=futureBooked.get(p.ref);if(old&&(old.amount!==p.amount||old.booking!==p.booking))futureConflicts.add(p.ref);else if(!old)futureBooked.set(p.ref,p);}}
+     if(!excludedAccountIds(state).has(hash("spend-account:"+ah))){const p=futureBookedEntry(original,ah,i+1,today);if(!p)futureInvalid++;else{const old=futureBooked.get(p.ref);if(old&&(old.amount!==p.amount||old.booking!==p.booking))futureConflicts.add(p.ref);else if(!old)futureBooked.set(p.ref,p);else if(old.purchaseDate!==p.purchaseDate)old.purchaseDate=null;}}
      continue;
     }
     let t=original,issue=accountingImportIssue(t,from,today);
@@ -944,7 +967,7 @@ async function collectBudget(u:string,months:number,state:any={}){
     const party=t.credit_debit_indicator==="DBIT"?t.creditor?.name:t.debtor?.name;
     const bankText=raw|| (typeof party==="string"?party:"");
     const {internalExact,externalExact,targetAccountId}=counterpartEvidence(t,a,accounts,accountTokens,typesByUid,accountIds,internalAccountTokens);
-    const x={...r,ident,internalExact,externalExact,targetAccountId,ownerReturnDestinationToken:t.credit_debit_indicator==="DBIT"?ownerReturnTokenFromAccount(t.creditor_account,hash):null,transferCode:budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" ")),accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
+    const x={...r,purchaseDate:historyPurchaseDate(t,today)||historySettlementDate(state,r,hash("spend-account:"+ah)),ident,internalExact,externalExact,targetAccountId,ownerReturnDestinationToken:t.credit_debit_indicator==="DBIT"?ownerReturnTokenFromAccount(t.creditor_account,hash):null,transferCode:budgetText([t.bank_transaction_code?.code,t.bank_transaction_code?.sub_code,t.bank_transaction_code?.description].filter(Boolean).join(" ")),accountId:hash("spend-account:"+ah),party:typeof party==="string"?party.slice(0,150):"",bankText:bankText.slice(0,1500),textTruncated:bankText.length>1500,textSource:raw?"text":bankText?"party":"none"};const old=records.get(r.key);
     if(old&&(old.date!==r.date||old.amount!==r.amount||old.name!==r.name))ambiguous.add(r.key);
     else if(!old){records.set(r.key,x);if(!excludedAccountIds(state).has(x.accountId)){const p=cardProbeEntry(t);if(p)cardProbe.set(r.key,p);}}
     if(records.size>16000)throw new SafeError(422,"Historikken er for omfattende til én hentning.");
@@ -1436,7 +1459,7 @@ function spendMerchant(r:any){
  return {merchant:name.slice(0,150),merchantId:hash("merchant:"+ (p||cleaned||t)),category:generic};
 }
 function spendRecord(r:any){
- const m=spendMerchant(r);return {id:r.key,date:r.date,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,description:(r.bankText||r.name||"").slice(0,500),ownerReturnDestinationToken:r.ownerReturnDestinationToken||null,transfer:!!r.transfer,possibleInternal:!!r.possibleInternal,externalExact:!!r.externalExact,internalExact:!!r.internalExact,targetAccountId:r.targetAccountId||null,pairedAccountId:r.pairedAccountId||null,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
+ const m=spendMerchant(r);return {id:r.key,date:r.date,purchaseDate:r.purchaseDate||null,amount:Math.round(-r.amount*100)/100,accountId:r.accountId,account:r.account,merchant:m.merchant,merchantId:m.merchantId,category:m.category,description:(r.bankText||r.name||"").slice(0,500),ownerReturnDestinationToken:r.ownerReturnDestinationToken||null,transfer:!!r.transfer,possibleInternal:!!r.possibleInternal,externalExact:!!r.externalExact,internalExact:!!r.internalExact,targetAccountId:r.targetAccountId||null,pairedAccountId:r.pairedAccountId||null,refund:r.amount>0&&/\b(refund|refusion|tilbagebetaling|retur|returnering|kreditering)\b/.test(budgetText(r.name+" "+r.bankText))};
 }
 function cycleDayForArchive(date,days){return new Date(Date.parse(date+"T00:00:00Z")+days*86400000).toISOString().slice(0,10);}
 function buildSyncArchive(previous,result,encodeRow,monthAt,monthIndex){
@@ -1464,7 +1487,9 @@ function buildSyncArchive(previous,result,encodeRow,monthAt,monthIndex){
  for(const r of result.all){
   const m=destination.get(r.key);
   if(!months.has(m))throw Error("Transaction outside requested archive range");
-  months.get(m).rows.set(r.key,encodeRow(r));
+  const target=months.get(m).rows,prior=target.get(r.key),next=encodeRow(r);
+  if(!next.purchaseDate&&prior?.purchaseDate&&prior.accountId===next.accountId&&prior.amount===next.amount&&prior.purchaseDate<=next.date)next.purchaseDate=prior.purchaseDate;
+  target.set(r.key,next);
  }
  return [...months].sort(([a],[b])=>a.localeCompare(b)).map(([month,block])=>{
   const rows=[...block.rows.values()],dates=rows.map(r=>r.date).sort();
@@ -2001,7 +2026,7 @@ function calendarAmounts(p,internalSavingsIn,internalSavingsOut){
  const netInternalSavings=internalSavingsIn-internalSavingsOut;
  const unresolvedMovement=p.unresolvedMovement||0,incomeReturns=p.incomeReturns||0;
  const movement=p.rawMovement,expected=result+netInternalSavings+p.internalMovement+p.financingMovement+unresolvedMovement;
- return {income:p.income,incomeReturns,gifts:p.gifts,otherCredits:p.otherReceipts,releasedSavings,otherReceipts,unresolvedMovement,expense,fixedExpense:p.fixedExpense,spending,totalExpense,allowance,savings,netSavings:savings-releasedSavings,result,incomeLessExpenses:p.income-totalExpense,netInternalSavings,internalMovement:p.internalMovement,financingMovement:p.financingMovement,movement,difference:movement-expected,uncertainCount:p.uncertainCount,uncertainAbsolute:p.uncertainAbsolute,count:p.count};
+ return {income:p.income,incomeReturns,pendingSpending:p.pendingSpending||0,gifts:p.gifts,otherCredits:p.otherReceipts,releasedSavings,otherReceipts,unresolvedMovement,expense,fixedExpense:p.fixedExpense,spending,totalExpense,allowance,savings,netSavings:savings-releasedSavings,result,incomeLessExpenses:p.income-totalExpense,netInternalSavings,internalMovement:p.internalMovement,financingMovement:p.financingMovement,movement,difference:movement-expected,uncertainCount:p.uncertainCount,uncertainAbsolute:p.uncertainAbsolute,count:p.count};
 }
 function calendarFutureMovement(state,archive,bank,date){
  const future=state.pendingBankSnapshot;
@@ -2038,13 +2063,41 @@ function calendarCashBridge(t,opening,closing,future,complete){
  const calculatedClosing=complete&&Number.isSafeInteger(start)&&Number.isSafeInteger(future)&&Number.isSafeInteger(classified)?start+classified+future:null;
  return {opening:start,closing:end,openingSource:opening?.source||null,closingSource:closing?.source||null,asOf:closing?.date||null,future,otherMovements:other,movement:t?.movement??null,classifiedDifference,calculatedClosing,difference:calculatedClosing!==null&&end!==null?end-calculatedClosing:null,independentlyVerified:false};
 }
-function calendarYearHistory(state,archive,ledger,today,analysis,bank){
+// History starts on the owner's chosen reporting date. Raw archives are retained.
+const HISTORY_REPORTING_START="2026-06-01";
+// Only positively identified already-incurred purchases enter history before
+// booking. Stable refs take precedence; ambiguous near matches are held out.
+function historyPendingPurchases(state,archive,ledger,bank,date){
+ const data=state.pendingBankSnapshot,ids=new Set((bank?.accounts||[]).map(a=>a.id));
+ if(data?.date!==date)return [];
+ const booked=(archive.rows||[]),known=new Set(booked.filter(r=>!r.accountingManual).map(r=>r.id));
+ const fixed=new Set((state.agreements||[]).flatMap(a=>(a.samples||[]).map(r=>r.key)));
+ for(const r of ledger.rows||[])if(r.confirmed&&r.fingerprint)fixed.add(r.fingerprint);
+ const financing=financingKeys(state),internal=internalKeySet(state),byRef=new Map(),conflicts=new Set();
+ const offer=(p,source)=>{
+  if(!p.ref||!ids.has(p.accountId)||known.has(p.ref)||fixed.has(p.ref)||financing.has(p.ref)||internal.has(p.ref)||p.confirmedLoan)return;
+  const cl=state.accountingClasses?.[p.ref]?.kind;
+  if(cl&&cl!=="spending")return;
+  if(!Number.isSafeInteger(p.amount)||p.amount>=0||typeof p.purchaseDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(p.purchaseDate)||p.purchaseDate>date||!Number.isFinite(Date.parse(p.purchaseDate))||new Date(p.purchaseDate+"T00:00:00Z").toISOString().slice(0,10)!==p.purchaseDate)return;
+  if((state.spendOverrides||{})[p.ref]==="Ikke forbrug")return;
+  const old=byRef.get(p.ref);
+  if(old&&(old.amount!==p.amount||old.accountId!==p.accountId||old.date!==p.purchaseDate)){conflicts.add(p.ref);return;}
+  if(!old||source==="future-booked")byRef.set(p.ref,{id:p.ref,accountId:p.accountId,date:p.purchaseDate,amount:p.amount,source});
+ };
+ if(data.futureComplete===true)for(const p of data.futureBooked||[])offer(p,"future-booked");
+ for(const a of data.accounts||[])if(a.ok&&!a.invalid&&ids.has(a.accountId))for(const p of a.rows||[])if(p.accountId===a.accountId)offer(p,"pending");
+ const futureRefs=new Set((data.futureBooked||[]).map(p=>p.ref));
+ const futureCandidates=(data.futureBooked||[]);
+ if(data.futureComplete===true)for(const p of futureCandidates){const old=byRef.get(p.ref);if(old?.source==="pending"&&old.amount===p.amount&&old.accountId===p.accountId&&!p.purchaseDate)old.source="future-booked";}
+ return [...byRef.values()].filter(p=>!conflicts.has(p.id)&&!(p.source==="pending"&&(futureRefs.has(p.id)||futureCandidates.some(q=>q.accountId===p.accountId&&q.amount===p.amount&&Math.abs(Date.parse(q.booking||q.date)-Date.parse(p.date))<=7*86400000)))&&!booked.some(r=>r.accountId===p.accountId&&Number.isFinite(r.amount)&&-minor(r.amount)===p.amount&&Math.abs(Date.parse(r.date)-Date.parse(p.date))<=7*86400000));
+}
+function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingStart=HISTORY_REPORTING_START){
  const blocks=archive.blocks||[],excluded=excludedAccountIds(state),currentYear=Number(today.slice(0,4));
  const snapshot=calendarBankSnapshot(bank,today),asOf=snapshot?.date?.slice(0,4)===String(currentYear)?snapshot.date:today,endMonth=monthIndex(asOf);
  const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d+"T00:00:00Z").toISOString().slice(0,10)===d;
  const relevant=(archive.rows||[]).filter(r=>!excluded.has(r.accountId)&&validDate(r.date)&&r.date<=asOf);
  const availableMonths=[...blocks.map(b=>b.month).filter(validDate),...relevant.map(r=>monthAt(monthIndex(r.date)))].filter(m=>monthIndex(m)>=endMonth-23&&m<=today);
- const firstYear=availableMonths.length?Number(availableMonths.sort()[0].slice(0,4)):currentYear;
+ const firstYear=Math.max(Number(reportingStart.slice(0,4)),availableMonths.length?Number(availableMonths.sort()[0].slice(0,4)):currentYear);
  const earliest=String(firstYear)+"-01-01",byMonth=new Map(),seen=new Map(),badIds=new Set(),invalidDates=new Set();
  const bad=d=>{if(validDate(d)&&d>=earliest&&d<=today)invalidDates.add(monthAt(monthIndex(d)));};
  const identity=r=>JSON.stringify([r.date,r.accountId,minor(r.amount)]);
@@ -2070,9 +2123,14 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank){
  const classes=new Map(rows.map(r=>[r.id,classify(r,counted)])),ids=new Set([...(bank?.accounts||[]).map(a=>a.id),...rows.map(r=>r.accountId)].filter(id=>!excluded.has(id)));
  const targets=calendarTransferEvidence(rows,classes,ids),reviewReturns=calendarReviewReturns(rows,classes),timeline=calendarSavingsTimeline(state);
  const savingsAt=date=>timeline.filter(x=>x.from<=date).at(-1)?.accountId||null;
+ const earlyBooked=[];
+ const monthBucket=date=>{const month=monthAt(monthIndex(date));if(!byMonth.has(month))byMonth.set(month,{booked:emptyBookedTotals(),internalSavingsIn:0,internalSavingsOut:0,first:date,last:date});return byMonth.get(month);};
  for(const r of rows){
-  const month=monthAt(monthIndex(r.date));if(!byMonth.has(month))byMonth.set(month,{booked:emptyBookedTotals(),internalSavingsIn:0,internalSavingsOut:0,first:r.date,last:r.date});
-  const p=byMonth.get(month),base=classes.get(r.id),target=targets.get(r.id),saving=savingsAt(r.date),n=-minor(r.amount);
+  const base=classes.get(r.id),target=targets.get(r.id),n=-minor(r.amount);
+  const purchased=base.bucket==="spending"&&!base.uncertain&&!target&&n<0&&validDate(r.purchaseDate)&&r.purchaseDate<=r.date?r.purchaseDate:r.date;
+  if(purchased<r.date)earlyBooked.push({date:purchased,booking:r.date,amount:n});
+  if(purchased<reportingStart)continue;
+  const p=monthBucket(purchased),saving=savingsAt(purchased);
   const c=target&&base.uncertain?{bucket:"internal"}:base;
   if(c.uncertain||reviewReturns.has(r.id)){
    p.booked.rawMovement+=n;p.booked.count++;p.booked.uncertainCount++;p.booked.uncertainMovement+=n;p.booked.uncertainAbsolute+=Math.abs(n);p.booked.unresolvedMovement=(p.booked.unresolvedMovement||0)+n;
@@ -2084,14 +2142,22 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank){
     p.internalSavingsIn+=Math.max(0,-n);p.internalSavingsOut+=Math.max(0,n);
    }
   }
-  if(r.date<p.first)p.first=r.date;if(r.date>p.last)p.last=r.date;
+  if(purchased<p.first)p.first=purchased;if(purchased>p.last)p.last=purchased;
  }
+ const pending=historyPendingPurchases(state,archive,ledger,bank,asOf);
+ for(const r of pending){if(r.date<reportingStart)continue;const p=monthBucket(r.date);p.booked.rawMovement+=r.amount;p.booked.spending-=r.amount;p.booked.count++;p.booked.pendingSpending=(p.booked.pendingSpending||0)-r.amount;}
  const balanceArchive={...archive,rows:(archive.rows||[]).filter(r=>!excluded.has(r.accountId))};
  const futureAtSnapshot=snapshot?calendarFutureMovement(state,balanceArchive,bank,snapshot.date):null;
- const balanceAt=date=>snapshot?.date===date?snapshot:snapshot&&Number.isSafeInteger(futureAtSnapshot)?historicalBalanceAt(state,balanceArchive,bank,date):null;
+ const balanceAt=date=>{
+  if(!snapshot||!Number.isSafeInteger(futureAtSnapshot))return null;
+  const observed=snapshot.date===date?snapshot:historicalBalanceAt(state,balanceArchive,bank,date);if(!observed)return null;
+  const incurred=pending.filter(p=>p.date<=date).reduce((n,p)=>n+p.amount,0)+earlyBooked.filter(p=>p.date<=date&&p.booking>date).reduce((n,p)=>n+p.amount,0);
+  const adjustment=incurred-(snapshot.date===date?futureAtSnapshot:0);
+  return {...observed,booked:(minor(observed.booked)+adjustment)/100,source:adjustment?"history-adjusted":observed.source};
+ };
  const byBlock=new Map(blocks.map(b=>[b.month,b])),years=[];
  for(let year=firstYear;year<=currentYear;year++){
-  const from=String(year)+"-01-01",to=year===currentYear?asOf:String(year)+"-12-31",months=[];
+  const from=String(year)+"-01-01"<reportingStart?reportingStart:String(year)+"-01-01",to=year===currentYear?asOf:String(year)+"-12-31",months=[];if(from>to)continue;
   for(let m=monthIndex(from);m<=monthIndex(to);m++){
    const month=monthAt(m),last=cycleDay(monthAt(m+1),-1),until=last<to?last:to,b=byBlock.get(month),p=byMonth.get(month);
    const coveredFrom=validDate(b?.requestedFrom)?(b.requestedFrom>month?b.requestedFrom:month):null;
@@ -2107,11 +2173,12 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank){
   const known=months.filter(m=>m.totals!==null),complete=months.length>0&&months.every(m=>m.complete);
   const totals=known.length?Object.fromEntries(Object.keys(known[0].totals).map(k=>[k,known.reduce((n,m)=>n+m.totals[k],0)])):null;
   const opening=complete?balanceAt(cycleDay(from,-1)):null,closing=balanceAt(to);
-  const future=closing?(snapshot?.date===to?futureAtSnapshot:0):null;
+  const future=closing?0:null;
   const bridge=calendarCashBridge(totals,opening,closing,future,complete);
-  years.push({year:String(year),from,to,coverageFrom:known.map(m=>m.coverageFrom).filter(Boolean).sort()[0]||null,coverageTo:known.map(m=>m.coverageTo).filter(Boolean).sort().at(-1)||null,complete,totals,months,bank:bridge});
+  const pendingEvidenceComplete=snapshot?.date===to?state.pendingBankSnapshot?.date===to&&state.pendingBankSnapshot.futureComplete===true&&!!state.pendingBankSnapshot.accounts?.length&&(bank.accounts||[]).every(a=>state.pendingBankSnapshot.accounts.some(p=>p.accountId===a.id&&p.ok&&!p.invalid))&&(state.pendingBankSnapshot.futureBooked||[]).every(p=>Object.prototype.hasOwnProperty.call(p,"purchaseDate"))&&(state.pendingBankSnapshot.accounts||[]).every(a=>(a.rows||[]).every(p=>Object.prototype.hasOwnProperty.call(p,"purchaseDate"))):true;
+  years.push({year:String(year),from,to,pendingEvidenceComplete,coverageFrom:known.map(m=>m.coverageFrom).filter(Boolean).sort()[0]||null,coverageTo:known.map(m=>m.coverageTo).filter(Boolean).sort().at(-1)||null,complete,totals,months,bank:bridge});
  }
- return {unit:"øre",basis:"calendar-booked-v3",years};
+ return {unit:"øre",basis:"calendar-booked-v4",years};
 }
 
 function carryCashBaseline(state,result){
