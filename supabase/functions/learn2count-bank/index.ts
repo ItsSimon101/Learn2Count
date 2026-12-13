@@ -2265,7 +2265,8 @@ function accountingScope(scope,original){
  const excluded=excludedAccountIds(original),scopedAccounts=accounts.filter(a=>!excluded.has(a.id)),ids=new Set(scopedAccounts.map(a=>a.id));
  const saving=chooseSavingsAccount(scopedAccounts,original.savingsAccountId,original.manualSavingsAccountId);
  const source=scope.archive.rows||[],entries=original.accountingManuals||[],active=new Map();
- for(const r of source){const cl=classes[r.id];if(cl&&ids.has(r.accountId)&&r.accountId!==saving&&!financingKeys(scope.state).has(r.id)&&!accountingTransferTarget(r,ids))active.set(r.id,cl);}
+ const lockedReceipts=new Set((scope.ledger?.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint)),salaryKeys=new Set((scope.state.agreements||[]).filter(a=>a.id===original.cycle?.salaryId).flatMap(a=>(a.samples||[]).map(s=>s.key)));
+ for(const r of source){const cl=classes[r.id];if(cl&&ids.has(r.accountId)&&r.accountId!==saving&&!financingKeys(scope.state).has(r.id)&&!accountingTransferTarget(r,ids)&&!lockedReceipts.has(r.id)&&!salaryKeys.has(r.id)&&!r.refund&&privatePurchaseMask(original,r.id)===null&&(cl.kind==="extra-income"&&r.amount<0||cl.kind==="spending"&&r.amount>0))active.set(r.id,cl);}
  const manualRows=[];
  for(const e of entries){
   if(e.matched||!ids.has(e.accountId)||e.accountId===saving)continue;
@@ -2809,14 +2810,14 @@ async function rawBankAccount(a,ah,state,hiddenRows,from,today){
 }
 // Raw statements keep bank fields unchanged. Placement is an overlay from the existing ledger.
 // Per-transaction routing. Bank values are immutable, and routing never inserts a cash movement.
-function rawRouteTargets(state,agreements,amount){
- return (agreements||[]).filter(a=>a.active&&a.id!==state.cycle?.salaryId&&a.kind!=="savings"&&(a.method==="net"||a.kind==="income"&&amount>0||a.kind==="expense"&&amount<0)&&!(a.samples||[]).some(s=>privatePurchaseMask(state,s.key)!==null)).map(a=>({value:"agreement:"+a.id,label:(a.method==="net"?"Personligt bidrag":a.kind==="income"?"Fast indtægt":"Fast udgift")+" · "+(state.netSourceNames?.[a.id]||a.name),id:a.id}));
+function rawRouteTargets(state,agreements,amount,id=null,date=null){
+ return (agreements||[]).filter(a=>a.active&&a.id!==state.cycle?.salaryId&&a.kind!=="savings"&&(a.method==="net"||a.kind==="income"&&amount>0||a.kind==="expense"&&amount<0)&&!(a.samples||[]).some(s=>privatePurchaseMask(state,s.key)!==null)&&!(a.method!=="net"&&state.cycle?.mode!=="salary"&&date&&(a.samples||[]).some(s=>s.key!==id&&s.date?.slice(0,7)===date.slice(0,7)))).map(a=>({value:"agreement:"+a.id,label:(a.method==="net"?"Personligt bidrag":a.kind==="income"?"Fast indtægt":"Fast udgift")+" · "+(state.netSourceNames?.[a.id]||a.name),id:a.id}));
 }
-function rawRouteOptions(state,agreements,amount){
+function rawRouteOptions(state,agreements,amount,id=null,date=null){
  const opts=[{value:"default",label:"Automatisk placering"}];
  if(amount>0)opts.push({value:"extra-income",label:"Engangsindtægt"});
  if(amount<0){opts.push({value:"single",label:"Enkeltudgift"},{value:"nonspending",label:"Ikke forbrug"});for(const cat of spendCategories.filter(c=>c!=="Ikke forbrug"))opts.push({value:"category:"+cat,label:"Forbrug · "+cat});}
- return [...opts,...rawRouteTargets(state,agreements,amount)];
+ return [...opts,...rawRouteTargets(state,agreements,amount,id,date)];
 }
 function rawRouteLabel(state,id,agreements){
  const p=state.rawRoutes?.[id];if(!p)return null;
@@ -2833,7 +2834,7 @@ function applyRawRoutes(scope,original,ids,saving){
  const rows=source.map(r=>{
   const p=routes[r.id];if(!p||!ids.has(r.accountId)||r.accountId===saving||locked.has(r.id)||fin.has(r.id)||r.refund||privatePurchaseMask(original,r.id)!==null||accountingTransferTarget(r,ids)||r.accountingManual||!Number.isFinite(r.amount)||!r.amount||agreements.some(a=>a.id===original.cycle?.salaryId&&a.samples.some(s=>s.key===r.id)))return r;
   const target=p.kind==="agreement"?agreements.find(a=>a.id===p.target&&a.active&&a.id!==original.cycle?.salaryId&&a.kind!=="savings"&&(a.method==="net"||a.kind==="income"&&r.amount<0||a.kind==="expense"&&r.amount>0)):null;
-  if(p.kind==="agreement"&&!target||["single","nonspending"].includes(p.kind)&&r.amount<=0||!["agreement","single","nonspending"].includes(p.kind))return r;
+  if(p.kind==="agreement"&&(!target||target.method!=="net"&&original.cycle?.mode!=="salary"&&target.samples.some(s=>s.key!==r.id&&s.date?.slice(0,7)===r.date?.slice(0,7)))||["single","nonspending"].includes(p.kind)&&r.amount<=0||!["agreement","single","nonspending"].includes(p.kind))return r;
   // Remove only this receipt from its former agreement. All other samples remain unchanged.
   for(const a of agreements)a.samples=a.samples.filter(s=>s.key!==r.id);
   if(target){target.samples.push({key:r.id,date:r.date,accountId:r.accountId,amount:target.method==="net"?-r.amount:Math.abs(r.amount),sourceKey:target.method==="net"?(target.netGroups?.[0]||null):undefined,bankText:r.description||r.merchant,textSource:"text",textTruncated:false});target.samples.sort((a,b)=>a.date.localeCompare(b.date));}
@@ -2871,7 +2872,8 @@ function rawPlacement(state,scope,range,bank){
   const label=r.accountId===saving?"Opsparing":internal?"Intern overførsel":fin.has(r.id)?"Finansiering":receipts.has(r.id)?"Budgetpost":cl?.kind==="extra-income"?"Engangsindtægt"+(cl.name?" · "+cl.name:""):cl?.kind==="spending"?"Forbrug · "+category:a?a.name:r.sharedBoundary?"Personligt bidrag":r.refund?"Refusion":r.amount<0?"Øvrige indtægter":category==="Ikke forbrug"?"Ikke forbrug":"Forbrug · "+category;
   const cash=!locked&&state.spendingEnabled&&((r.amount<0&&!r.refund)||(r.amount>0&&(r.sharedBoundary||a?.method==="net"||cl?.kind==="spending")));
   const spend=!locked&&state.spendingEnabled&&r.amount>0&&(!r.sharedBoundary&&!a||cl?.kind==="spending");
-  map.set(r.id,{label:rawRouteLabel(state,r.id,ss.agreements||[])||label,options:!locked&&state.spendingEnabled?rawRouteOptions(state,ss.agreements,-minor(r.amount)):[],cash:cash?{kind:r.amount<0?"extra-income":"spending",current:cl?.kind||"default",name:cl?.name||null}:null,category:spend?category:null});
+  const route=state.rawRoutes?.[r.id],options=!locked&&state.spendingEnabled?rawRouteOptions(state,ss.agreements,-minor(r.amount),r.id,r.date):[],routeOk=route&&options.some(o=>o.value===(route.kind==="agreement"?"agreement:"+route.target:route.kind));
+  map.set(r.id,{label:route&&!routeOk?"Valgt placering kræver afklaring · "+label:rawRouteLabel(state,r.id,ss.agreements||[])||label,options:!locked&&state.spendingEnabled?rawRouteOptions(state,ss.agreements,-minor(r.amount),r.id,r.date):[],cash:cash?{kind:r.amount<0?"extra-income":"spending",current:cl?.kind||"default",name:cl?.name||null}:null,category:spend?category:null});
  }
  return map;
 }
@@ -2883,7 +2885,7 @@ function rawWaitingPlacement(state,r,isSavings,from,today,blocked,agreements=[])
  if(r.status==="PDNG"&&date&&date>today&&r.transaction&&r.transaction<from)return null;
  const cl=state.accountingClasses?.[r.id],cat=state.spendOverrides?.[r.id];
  const label=r.amount>0?(cl?.kind==="extra-income"?"Engangsindtægt"+(cl.name?" · "+cl.name:""):"Ikke fordelt endnu"):(cat?cat==="Ikke forbrug"?cat:"Forbrug · "+cat:"Ikke fordelt endnu");
- return {label:rawRouteLabel(state,r.id,agreements)||label,options:rawRouteOptions(state,agreements,r.amount),waiting:true,cash:r.amount>0?{kind:"extra-income",current:cl?.kind||"default",name:cl?.name||null}:null,category:r.amount<0?cat||"":null};
+ return {label:rawRouteLabel(state,r.id,agreements)||label,options:rawRouteOptions(state,agreements,r.amount,r.id,date||today),waiting:true,cash:r.amount>0?{kind:"extra-income",current:cl?.kind||"default",name:cl?.name||null}:null,category:r.amount<0?cat||"":null};
 }
 function rawWaitingBlocked(state,archived,ledger){
  return new Set([...archived.map(r=>r.id),...(ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint),...(state.agreements||[]).flatMap(a=>(a.samples||[]).map(r=>r.key)),...financingKeys(state)]);
