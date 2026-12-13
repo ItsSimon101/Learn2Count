@@ -158,6 +158,13 @@ function runAccountingRegression(backend,frontend){
   const known={...state,agreements:[{kind:"income",samples:[{key:"salary"}]}]};
   eq(lib.bookedClassifier(known,ledger,bank,analysis)({id:"salary",accountId:"pay",amount:-1000},new Set()).bucket,"income");
  });
+ check("Historical household totals include old operating accounts and keep other receipts separate",()=>{
+  const text=extract(frontend,"historyReportingAmounts","\nfunction historyBreakdown");
+  const report=new Function("cents",text+"\nreturn historyReportingAmounts;")(minor);
+  const a=report({income:100,expense:25,spending:20,household:{income:500,expense:100,spending:50,savings:-20,releasedCapital:20,gifts:10,otherReceipts:30,internalMovement:400,financingMovement:200}});
+  eq(a.income,50000);eq(a.receipts,56000);eq(a.expense+a.spending,15000);eq(a.flowNet,41000);
+  eq(report({income:100,expense:25,spending:20}).income,10000);
+ });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
   eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
