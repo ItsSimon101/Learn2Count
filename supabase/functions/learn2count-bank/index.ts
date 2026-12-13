@@ -2811,6 +2811,32 @@ function rawPlacement(state,scope,range,bank){
  }
  return map;
 }
+// Allow a user to tag a real bank row before it enters the booked archive.
+function rawWaitingPlacement(state,r,isSavings,from,today,blocked){
+ if(!state.spendingEnabled||isSavings||r.hidden||!r.id||blocked.has(r.id)||!["BOOK","PDNG"].includes(r.status)||r.currency!=="DKK"||!Number.isSafeInteger(r.amount)||!r.amount)return null;
+ const date=r.booking||r.transaction||r.value;
+ if(date&&date<from)return null;
+ if(r.status==="PDNG"&&date&&date>today&&r.transaction&&r.transaction<from)return null;
+ const cl=state.accountingClasses?.[r.id],cat=state.spendOverrides?.[r.id];
+ const label=r.amount>0?(cl?.kind==="extra-income"?"Engangsindtægt"+(cl.name?" · "+cl.name:""):"Ikke fordelt endnu"):(cat?cat==="Ikke forbrug"?cat:"Forbrug · "+cat:"Ikke fordelt endnu");
+ return {label,waiting:true,cash:r.amount>0?{kind:"extra-income",current:cl?.kind||"default",name:cl?.name||null}:null,category:r.amount<0?cat||"":null};
+}
+function rawWaitingBlocked(state,archived,ledger){
+ return new Set([...archived.map(r=>r.id),...(ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint),...(state.agreements||[]).flatMap(a=>(a.samples||[]).map(r=>r.key)),...financingKeys(state)]);
+}
+function saveRawWaitingChoice(state,input,p){
+ if(input.kind==="category"){
+  if(p.category===null||!spendCategories.includes(input.category))throw new SafeError(400,"Vælg en gyldig forbrugskategori.");
+  state.spendOverrides={...(state.spendOverrides||{}),[input.id]:input.category};
+ }else{
+  if(!p.cash||!["default","extra-income"].includes(input.kind))throw new SafeError(400,"Placeringen kan ikke ændres for denne postering.");
+  const classes={...(state.accountingClasses||{})};
+  if(input.kind==="default")delete classes[input.id];
+  else classes[input.id]={kind:"extra-income",name:typeof input.name==="string"&&input.name.trim()?input.name.trim().slice(0,100):null};
+  state.accountingClasses=classes;
+ }
+}
+
 async function rawAssignAction(u,input){
  const d=await budgetRead(u),state=d.state,conn=await rpc("l2c_bank_status",{p_owner:u});
  if(!conn.connected||!state.spendingEnabled)throw new SafeError(409,"Forbind banken og aktivér Forbrug.");
@@ -2819,7 +2845,14 @@ async function rawAssignAction(u,input){
  const archive=await archiveAnalysis(u,state,from,today),ledger=await rpc("l2c_budget_ledger",{p_owner:u});
  const scope=sharedScope(state,archive,ledger),bank=balanceSummary(state,await balanceSessionTag(u,true),true);
  const row=rawPlacement(state,scope,{from,to:today},bank).get(input.id);
- if(!row)throw new SafeError(409,"Posteringen skal først importeres i regnskabet.");
+ if(!row){
+  // Validate against a fresh, owner-authenticated bank response, not client amounts.
+  const live=await rawBankAction(u),matches=live.accounts.flatMap(a=>a.groups.flatMap(g=>g.rows)).filter(r=>r.id===input.id&&r.placement?.waiting);
+  if(!matches.length||matches.some(r=>r.amount!==matches[0].amount||r.currency!==matches[0].currency))throw new SafeError(409,"Posteringen kunne ikke identificeres sikkert. Hent rådata igen.");
+  saveRawWaitingChoice(state,input,matches[0].placement);
+  await budgetSave(u,d);
+  return {ok:true,waiting:true};
+ }
  if(input.kind==="category"){
   if(row.category===null||!spendCategories.includes(input.category)||input.category==="Ikke forbrug"&&state.accountingClasses?.[input.id]?.kind==="spending")throw new SafeError(400,"Kategorien kan ikke ændres for denne postering.");
   state.spendOverrides={...(state.spendOverrides||{}),[input.id]:input.category};
@@ -2849,8 +2882,8 @@ async function rawBankAction(u){
  const archived=await netArchive(u,state),hiddenRows=archived.filter(r=>privatePurchaseMask(state,r.id)!==null);
  const accounts=await Promise.all(selected.map(async (x,i)=>({name:"Konto "+(i+1),isSavings:x.id===saving,...await rawBankAccount(x.a,x.ah,state,hiddenRows,from,today)})));
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u}),scope=sharedScope(state,{rows:archived},ledger),bank={accounts:selected};
- const placement=rawPlacement(state,scope,{from,to:today},bank);
- for(const a of accounts)for(const g of a.groups||[])for(const r of g.rows||[])if(r.id&&!r.hidden){r.placement=placement.get(r.id)||null;}
+ const placement=rawPlacement(state,scope,{from,to:today},bank),blocked=rawWaitingBlocked(state,archived,ledger);
+ for(const a of accounts)for(const g of a.groups||[])for(const r of g.rows||[])if(r.id&&!r.hidden){r.placement=placement.get(r.id)||rawWaitingPlacement(state,r,a.isSavings,from,today,blocked);}
  return {from,to:today,checkedAt:new Date().toISOString(),unidentified,accounts,categories:spendCategories};
 }
 
