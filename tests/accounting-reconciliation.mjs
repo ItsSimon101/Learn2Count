@@ -46,7 +46,7 @@ function runAccountingRegression(backend,frontend){
  check("Canonical booked classifications preserve the payment movement exactly",()=>{
   const accounts=[...bank.accounts,{id:"pay2",booked:{date:snap.date,amount:0}}];
   const scoped={...bank,accounts};
-  const data={...state,financing:["loan"],agreements:[{kind:"expense",samples:[{key:"bill"}]}]};
+  const data={...state,financing:["loan"],agreements:[{kind:"expense",samples:[{key:"bill"}]},{kind:"income",samples:[{key:"salary"}]}]};
   const rows=[
    {id:"salary",accountId:"pay",amount:-1000,externalExact:true},
    {id:"bill",accountId:"pay",amount:200},
@@ -67,7 +67,7 @@ function runAccountingRegression(backend,frontend){
   eq(p.rawMovement-p.protectedMovement,p.income-p.expense-p.spending-p.savings+p.internalMovement+p.financingMovement);
  });
  check("Household income is independent of the current savings designation",()=>{
-  const data={...state,financing:["loan"],agreements:[]};
+  const data={...state,financing:["loan"],agreements:[{kind:"income",samples:[{key:"salary"}]}]};
   const rows=[
    {id:"salary",accountId:"save",amount:-1000,externalExact:true},
    {id:"loan",accountId:"save",amount:-2000},
@@ -82,7 +82,7 @@ function runAccountingRegression(backend,frontend){
  check("Household period reconciliation includes all scoped accounts",()=>{
   const extra={...archive,rows:[...archive.rows,{id:"saving",accountId:"save",date:"2026-03-02",amount:-5}]};
   const r=lib.historicalCash(state,extra,ledger,info,snap.date,analysis,bank);
-  eq(r.periods[1].household.income,35);eq(r.periods[1].household.rawMovement,15);eq(r.periods[1].household.classificationDifference,0);eq(r.periods[1].householdReconciliationDifference,0);
+  eq(r.periods[1].household.income,0);eq(r.periods[1].household.otherReceipts,35);eq(r.periods[1].household.rawMovement,15);eq(r.periods[1].household.classificationDifference,0);eq(r.periods[1].householdReconciliationDifference,0);
  });
  check("Unidentified loan-related receipt remains provisional until classified",()=>{
   const classify=lib.bookedClassifier(state,ledger,bank,analysis),p=lib.emptyBookedTotals();
@@ -136,7 +136,7 @@ function runAccountingRegression(backend,frontend){
  check("Historical snapshot timing explains future-booked movement without changing ordinary income",()=>{
   const future={...state,pendingBankSnapshot:{date:snap.date,futureComplete:true,futureBooked:[{ref:"future",accountId:"pay",booking:"2026-03-06",amount:2000}]}};
   const h=lib.historicalCash(future,archive,ledger,info,snap.date,analysis,bank).periods.at(-1);
-  eq(h.reconciliationDifference,0);eq(h.householdReconciliationDifference,0);eq(h.futurePaymentMovement,20);eq(h.income,30);eq(h.closingBalance.free,100);
+  eq(h.reconciliationDifference,0);eq(h.householdReconciliationDifference,0);eq(h.futurePaymentMovement,20);eq(h.income,0);eq(h.otherReceipts,30);eq(h.closingBalance.free,100);
  });
  check("Budget and Forbrug share one accounting calculation, with planning starting from the same funds",()=>{
   const core=extract(backend,"accountingCore","\nfunction accountingBank");
@@ -150,6 +150,13 @@ function runAccountingRegression(backend,frontend){
   eq(backend.includes("basis.spent=accounting.spending"),true);
   eq(frontend.includes("accountingSummary(d.accounting,true)"),true);
   eq(frontend.includes("accountingSummary(d.accounting)"),true);
+ });
+ check("Unidentified and explicitly classified other receipts never become income",()=>{
+  const classify=lib.bookedClassifier(state,ledger,bank,analysis),p=lib.emptyBookedTotals();
+  for(const r of [{id:"random",accountId:"pay",amount:-100,externalExact:true},{id:"manual",accountId:"pay",amount:-50,accountingClass:"other-receipt"},{id:"possible",accountId:"pay",amount:-20,possibleInternal:true}])lib.applyBookedRow(p,r,classify(r,new Set()));
+  eq(p.income,0);eq(p.otherReceipts,17000);eq(p.rawMovement,17000);eq(p.uncertainCount,1);
+  const known={...state,agreements:[{kind:"income",samples:[{key:"salary"}]}]};
+  eq(lib.bookedClassifier(known,ledger,bank,analysis)({id:"salary",accountId:"pay",amount:-1000},new Set()).bucket,"income");
  });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
