@@ -1296,7 +1296,7 @@ function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,
  });
  const available=Number.isFinite(split?.current)?minor(split.current):null;
  const pending=trace?.asOf===split?.asOf&&trace?.actual===available?trace?.pending:null;
- const prior=history.periods.filter(p=>!p.open&&p.complete&&Number.isFinite(p.spending)).sort((a,b)=>a.month.localeCompare(b.month)).slice(-3);
+ const prior=history.periods.filter(p=>!p.open&&p.complete&&p.classificationDifference===0&&!p.uncertainCount&&p.reconciliationDifference===0&&Number.isFinite(p.spending)).sort((a,b)=>a.month.localeCompare(b.month)).slice(-3);
  const suggested=prior.length?Math.max(0,Math.round(prior.reduce((sum,p)=>sum+minor(p.spending),0)/prior.length)):null;
  return {current,asOf:split?.asOf||null,balance:available,savingsBalance:Number.isFinite(split?.savings)?minor(split.savings):null,goals:financeSettings(state).goals.map(g=>({id:g.id,name:g.name,target:minor(g.target),saved:minor(g.saved)})),pending:pending?{income:pending.income,expense:pending.expense,savings:pending.savings}:null,spent:pending&&Number.isFinite(trace.deducted)?trace.deducted:null,suggestedSpending:suggested,suggestedCount:prior.length,future,missingNet:n.state.agreements.filter(a=>a.active&&a.method==="net"&&!a.samples.length).length,cycleMode:info.mode};
 }
@@ -2097,13 +2097,13 @@ function cashBudget(state,rows,range,bank,coverage,combined,b,view){
  const data=cashInputs(state,rows,range,bank,coverage);
  if(!data)return {ready:false,reason:"Saldo og posteringer dækker ikke sikkert samme periode."};
  const {movement,tx,complete,accounts}=data,booked=Math.round(bank.bookedTotal*100),base=state.cashBaseline,snap=state.bankBalances;
- let opening=booked-movement,independent=false,reason="Startsaldo er beregnet fra første kendte banksaldo.";
+ const opening=booked-movement;let independent=false,priorEstimateDifference=null,reason="Startsaldo er beregnet fra den aktuelle banksaldo.";
  if(complete&&base&&base.sessionTag===snap?.sessionTag&&base.accounts===accounts&&base.from===range.from&&base.through<=range.to&&base.complete){
   const current=new Map(tx.map(r=>[r.id,r]));
   const valid=Array.isArray(base.entries)&&base.entries.every(r=>{const x=current.get(r.id);return x&&x.date===r.date&&Math.round(x.amount*100)===r.amount;});
   if(valid){
-   opening=base.opening;independent=base.fetchedAt!==bank.fetchedAt;
-   reason=independent?"Beregnet fra tidligere banksaldo og efterfølgende bogførte bevægelser.":"Første kontrolsaldo er gemt; næste synkronisering giver en uafhængig kontrol.";
+   priorEstimateDifference=booked-(base.opening+movement);
+   if(priorEstimateDifference!==0)reason="En tidligere beregnet startsaldo afviger. Den vises kun som kontrol, ikke som bogført saldo.";
   }else reason="Tidligere posteringer er ændret eller mangler; afstemningen er foreløbig.";
  }
  const actual=opening+movement,difference=booked-actual;
@@ -2111,7 +2111,7 @@ function cashBudget(state,rows,range,bank,coverage,combined,b,view){
  for(const a of combined.rows||[])if(a.actual===null&&a.method!=="net"&&["income","expense","savings"].includes(a.kind))pending[a.kind]+=Math.round(a.expected*100);
  for(const r of combined.manual||[])if(!r.matched&&!r.confirmed&&["income","expense","savings"].includes(r.kind))pending[r.kind]+=Math.round(r.amount*100);
  const forecast=actual+pending.income-pending.expense-pending.savings;
- return {ready:complete,actual:actual/100,booked:booked/100,opening:opening/100,movement:movement/100,difference:independent?difference/100:null,independent,reason,pending:{income:pending.income/100,expense:pending.expense/100,savings:pending.savings/100},forecast:forecast/100,from:range.from,to:range.to};
+ return {ready:complete,actual:actual/100,booked:booked/100,opening:opening/100,movement:movement/100,difference:independent?difference/100:null,priorEstimateDifference:priorEstimateDifference===null?null:priorEstimateDifference/100,independent,reason,pending:{income:pending.income/100,expense:pending.expense/100,savings:pending.savings/100},forecast:forecast/100,from:range.from,to:range.to};
 }
 async function seedCashBaseline(u,state){
  if(!state.spendingEnabled||!state.bankBalances?.fetchedAt||!state.lastFetch?.to)return;
