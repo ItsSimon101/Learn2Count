@@ -244,9 +244,10 @@ function runAccountingRegression(backend,frontend){
  check("Calendar view rejects obsolete incorrect annual report and exposes unresolved movements",()=>{
   const fn=extract(frontend,"calendarYearData","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
   eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v1"}},"2026"),null);eq(get({calendarHistory:annual()},"2026").totals.result,510000);
-  eq(frontend.includes("Uafklarede bankbevægelser (netto)"),true);eq(frontend.includes("syncMobileNavViewport"),true);
+  eq(frontend.includes("Uafklarede bankbevægelser (netto)"),true);eq(frontend.includes("syncMobileNavViewport"),false);
  });
  check("Savings rebind preserves the first date and records a changed role prospectively",()=>{const src=extract(backend,"calendarSavingsTimeline","\nfunction calendarTransferEvidence"),lib=new Function(src+"\nreturn {calendarSavingsTimeline,recordSavingsDesignation};")();const s={manualSavingsAccountId:"save"};lib.recordSavingsDesignation(s,"save","2026-12-13");eq(s.savingsDesignationHistory.length,1);eq(s.savingsDesignationHistory[0].from,"2026-12-07");lib.recordSavingsDesignation(s,"next","2026-12-14");eq(s.savingsDesignationHistory[1].accountId,"next");eq(s.savingsDesignationHistory[1].from,"2026-12-14");});
+ check("Mobile navigation stays fixed at bottom without overscroll-driven offsets",()=>{eq(frontend.includes("html,body{overscroll-behavior-y:none}#app>.nav{position:fixed;top:auto;bottom:0"),true);eq(frontend.includes("nav-viewport-offset"),false);eq(frontend.includes("queueMobileNavViewport"),false);eq(frontend.includes("padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))"),true);});
  return tests;
 }
 
