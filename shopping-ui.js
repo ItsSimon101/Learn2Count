@@ -67,6 +67,7 @@ function updateMeta(n){
  last.textContent="Opdateret: "+stamp;
  count.textContent=tab==="list"?n+" varer":n+" varegrupper";
  const partial=catalogueStatus.filter(x=>!x.complete);
+ if(partial.length)last.textContent+=" · Delvis dækning";
  last.title=partial.length?partial.map(x=>C.storeName(x.scope.split(":").pop())+" · "+x.provider+": "+(x.note||"Delvist katalog")).join("\n"):"Priser er vejledende og kan variere lokalt.";
 }
 function toggleFavorite(group){
@@ -111,12 +112,14 @@ function renderOffer(r){
  plus.disabled=!prefsReady||r.classified===false||!r.amount||!r.unit;plus.title=plus.disabled?"Pakkestørrelse eller adgang mangler":"Tilføj "+size(r.amount,r.unit);
  return add(item,left,right,plus);
 }
-function rowSort(a,b){return Number(a.conditional)-Number(b.conditional)||a.variant.localeCompare(b.variant,"da")||((a.unit&&a.unit===b.unit&&a.unitPrice&&b.unitPrice)?a.unitPrice-b.unitPrice:a.price-b.price)||a.name.localeCompare(b.name,"da")}
+// Compare package prices consistently; unit-price comparisons are separate from checkout prices.
+function rowSort(a,b){return Number(!!a.conditional)-Number(!!b.conditional)||String(a.variant||"").localeCompare(String(b.variant||""),"da")||a.price-b.price||a.name.localeCompare(b.name,"da")}
+function unitComparisons(rows){const groups=new Map();for(const r of rows){if(r.conditional||!r.unit||!Number.isFinite(r.unitPrice)||r.unitPrice<=0||!Number.isFinite(r.amount)||r.amount<=0)continue;const key=JSON.stringify([r.variant,r.unit]);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}return [...groups.values()].filter(g=>g.length>1).map(g=>g.slice().sort((a,b)=>a.unitPrice-b.unitPrice||a.price-b.price)[0]);}
 function renderGroup(group){
  const favorite=Object.hasOwn(prefs.favorites,group.id),open=expanded.has(group.id),box=el("section","shop-group"),head=el("div","shop-group-head");
  const main=button("","shop-group-main",()=>{open?expanded.delete(group.id):expanded.add(group.id);render();});
  main.setAttribute("aria-expanded",String(open));const l=el("span","shop-title-wrap");l.append(el("span","shop-group-title",group.label),muted(group.rows.length?group.rows.length+" priser · "+group.category:"Ingen matchende priser"));
- const p=el("span","shop-group-price");const known=group.rows.filter(x=>!x.conditional);if(known.length){p.append(muted("Fra"),el("span","",kr(Math.min(...known.map(x=>x.price)))))}else p.textContent="—";
+ const p=el("span","shop-group-price");const known=group.rows.filter(x=>!x.conditional);if(known.length){p.append(muted("Fra pr. pakke"),el("span","",kr(Math.min(...known.map(x=>x.price)))))}else p.textContent="—";
  main.append(l,p,el("span","shop-caret",open?"⌃":"⌄"));
  const star=button(favorite?"★":"☆","shop-star",()=>toggleFavorite(group.id),favorite?"Fjern favorit":"Tilføj favorit");star.disabled=!prefsReady||group.id.startsWith("unknown:")||group.id.startsWith("mixed:");star.setAttribute("aria-pressed",String(favorite));head.append(main,star);box.append(head);
  if(!open)return box;
@@ -127,6 +130,8 @@ function renderGroup(group){
   sel.onchange=()=>{prefs.favorites[group.id].brand=sel.value;persist();render()};bar.append(sel);box.append(bar);
  }
  if(!group.rows.length){box.append(el("div","shop-item","Ingen aktuelle priser i det valgte udsnit."));return box}
+ const basis=el("div","shop-comparison-basis","Priser pr. pakke · enhedspriser vises separat");box.append(basis);
+ const best=unitComparisons(group.rows);if(best.length){const compare=el("details","shop-unit-comparison");compare.append(el("summary","","Laveste enhedspris blandt sammenlignelige varianter"));for(const r of best)compare.append(muted((r.variant||r.label)+" · "+C.storeName(r.store)+" · "+kr(r.unitPrice)+"/"+r.unit));box.append(compare);}
  for(const r of group.rows.slice().sort(rowSort))box.append(renderOffer(r));
  return box;
 }
@@ -142,6 +147,7 @@ function renderProducts(){
   const empty=el("div","shop-empty");
   empty.append(el("strong","",tab==="favorites"?"Ingen favoritter i visningen":q?"Ingen matchende varer":"Ingen tilbud i visningen"));
   empty.append(muted(q?"Søg efter flere priser hos Prej, eller prøv et andet søgeord.":lastUpdated?"Prøv en anden butik eller vælg alle priser.":"Hent de aktuelle tilbud fra de fem butikker."));
+  if(q||cat!=="all"||store!=="all"||onlyOffers){empty.append(button("Nulstil filtre","ghost",()=>{search.value="";category.value="all";store="all";priceMode.value="all";limit=60;render();}));}
   if(!lastUpdated&&!working)empty.append(button("Hent tilbud","primary",refreshAll));
   body.append(empty);return;
  }
