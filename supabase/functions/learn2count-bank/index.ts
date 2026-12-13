@@ -568,7 +568,7 @@ function updateBalances(state,result){
   return {...b,...calc,opening};
  });
  state.bankBalances={fetchedAt:data.fetchedAt,accounts,expectedCount:data.expectedCount,sessionTag:data.sessionTag};
- const savingsId=chooseSavingsAccount(accounts,state.savingsAccountId,state.manualSavingsAccountId);if(savingsId)state.savingsAccountId=savingsId;else delete state.savingsAccountId;
+ const savingsId=chooseSavingsAccount(accounts,state.savingsAccountId,state.manualSavingsAccountId);if(savingsId&&accounts.length===data.expectedCount)recordSavingsDesignation(state,savingsId,result.to);if(savingsId)state.savingsAccountId=savingsId;else delete state.savingsAccountId;
 }
 function balanceSummary(state,sessionTag,connected){
  const snap=state.bankBalances;
@@ -1645,6 +1645,7 @@ function bindZeroSavings(state,bank,today,confirmedSnapshot){
  const c=zeroSavingsCandidate(bank,today);
  if(!c.ready)throw new SafeError(409,c.reason);
  if(confirmedSnapshot!==c.fetchedAt)throw new SafeError(409,"Saldoen er opdateret siden bekræftelsen. Åbn indstillingerne igen.");
+ recordSavingsDesignation(state,c.id,today);
  state.manualSavingsAccountId=c.id;
  state.savingsAccountId=c.id;
 }
@@ -1929,6 +1930,68 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
 
 // Calendar-year reporting is independent of salary cycles, forecasts and the currently selected Budget month.
 // All amounts in this API are integer øre. The shared classifier remains the source of financial meaning.
+// Effective-dated savings roles: the owner confirmed the existing manual designation
+// from 2026-12-07. Subsequent changes are recorded prospectively.
+function calendarSavingsTimeline(state){
+ if(Array.isArray(state.savingsDesignationHistory))return state.savingsDesignationHistory.filter(x=>x&&typeof x.from==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x.from)&&(x.accountId===null||typeof x.accountId==="string")).slice().sort((a,b)=>a.from.localeCompare(b.from));
+ const legacy=state.manualSavingsAccountId;
+ return legacy?[{accountId:legacy,from:"2026-12-07"}]:[];
+}
+function recordSavingsDesignation(state,id,from){
+ const timeline=calendarSavingsTimeline(state),last=timeline.at(-1);
+ if(last?.accountId!==(id||null)&&(!last||from>=last.from)){
+  if(last?.from===from)timeline.pop();
+  timeline.push({accountId:id||null,from});
+ }
+ state.savingsDesignationHistory=timeline;
+}
+function calendarTransferEvidence(rows,classes,ids){
+ // Prove whole groups of duplicate equal-value movements instead of guessing
+ // individual pairs. The opposite legs must have known shared destinations.
+ const key=(date,account,n)=>JSON.stringify([date,account,n]);
+ const groups=new Map(),targets=new Map(),incoming=new Map();
+ for(const r of rows){
+  const c=classes.get(r.id),n=minor(r.amount),k=key(r.date,r.accountId,n);
+  if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r);
+  const target=accountingTransferTarget(r,ids);
+  if(c.bucket==="internal"&&target){
+   targets.set(r.id,target);
+   const other=key(r.date,target,-n);if(!incoming.has(other))incoming.set(other,[]);incoming.get(other).push(r);
+  }
+ }
+ for(const [k,opposite] of incoming){
+  const here=groups.get(k)||[],sources=[...new Set(opposite.map(r=>r.accountId))];
+  if(sources.length!==1)continue;
+  const source=sources[0],proven=here.filter(r=>targets.get(r.id)===source);
+  const uncertain=here.filter(r=>!targets.has(r.id)&&classes.get(r.id).uncertain&&!r.accountingClass);
+  if(uncertain.length&&proven.length+uncertain.length===opposite.length)for(const r of uncertain)targets.set(r.id,source);
+ }
+ return targets;
+}
+function calendarReviewReturns(rows,classes){
+ // A presumed private-account return and an unrecognized exact-value receipt
+ // may be the same money. Hold both for review, not as confirmed income or
+ // as a confirmed pair. Preserve other approved net-contribution returns.
+ const credits=new Map(),debits=new Map(),candidates=new Map(),back=new Map();
+ const key=r=>JSON.stringify([r.accountId,Math.abs(minor(r.amount))]);
+ for(const r of rows){
+  const c=classes.get(r.id);
+  if(r.amount<0&&c.bucket==="other-receipt"&&!r.accountingClass&&!r.externalExact&&!r.refund){
+   const k=key(r);if(!credits.has(k))credits.set(k,[]);credits.get(k).push(r);
+  }
+  if(r.amount>0&&c.bucket==="income"&&r.ownerAssumedReturn&&!r.accountingClass){
+   const k=key(r);if(!debits.has(k))debits.set(k,[]);debits.get(k).push(r);
+  }
+ }
+ for(const [k,ds] of debits)for(const d of ds){
+  const matches=(credits.get(k)||[]).filter(r=>r.date<=d.date&&Date.parse(d.date)-Date.parse(r.date)<=7*86400000);
+  candidates.set(d.id,matches);
+  for(const r of matches){if(!back.has(r.id))back.set(r.id,[]);back.get(r.id).push(d);}
+ }
+ const review=new Set();
+ for(const [id,matches] of candidates)if(matches.length===1&&back.get(matches[0].id)?.length===1){review.add(id);review.add(matches[0].id);}
+ return review;
+}
 function calendarAmounts(p,internalSavingsIn,internalSavingsOut){
  const savings=p.savingsIn+internalSavingsIn,releasedSavings=p.savingsOut+internalSavingsOut;
  const otherReceipts=p.gifts+p.otherReceipts+releasedSavings;
@@ -1936,8 +1999,9 @@ function calendarAmounts(p,internalSavingsIn,internalSavingsOut){
  const allowance=p.income+otherReceipts-expense;
  const result=allowance-savings-spending;
  const netInternalSavings=internalSavingsIn-internalSavingsOut;
- const movement=p.rawMovement,expected=result+netInternalSavings+p.internalMovement+p.financingMovement;
- return {income:p.income,gifts:p.gifts,otherCredits:p.otherReceipts,releasedSavings,otherReceipts,expense,fixedExpense:p.fixedExpense,spending,totalExpense,allowance,savings,netSavings:savings-releasedSavings,result,incomeLessExpenses:p.income-totalExpense,netInternalSavings,internalMovement:p.internalMovement,financingMovement:p.financingMovement,movement,difference:movement-expected,uncertainCount:p.uncertainCount,uncertainAbsolute:p.uncertainAbsolute,count:p.count};
+ const unresolvedMovement=p.unresolvedMovement||0,incomeReturns=p.incomeReturns||0;
+ const movement=p.rawMovement,expected=result+netInternalSavings+p.internalMovement+p.financingMovement+unresolvedMovement;
+ return {income:p.income,incomeReturns,gifts:p.gifts,otherCredits:p.otherReceipts,releasedSavings,otherReceipts,unresolvedMovement,expense,fixedExpense:p.fixedExpense,spending,totalExpense,allowance,savings,netSavings:savings-releasedSavings,result,incomeLessExpenses:p.income-totalExpense,netInternalSavings,internalMovement:p.internalMovement,financingMovement:p.financingMovement,movement,difference:movement-expected,uncertainCount:p.uncertainCount,uncertainAbsolute:p.uncertainAbsolute,count:p.count};
 }
 function calendarFutureMovement(state,archive,bank,date){
  const future=state.pendingBankSnapshot;
@@ -1980,15 +2044,23 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank){
  const rows=[...seen.values()].filter(r=>!badIds.has(r.id));
  const globalInvalid=(archive.rows||[]).some(r=>!excluded.has(r.accountId)&&!validDate(r.date));
  const counted=new Set(spendView(state,rows,ledger,{from:earliest,to:today},analysis).rows.filter(countedSpending).map(r=>r.id));
- const classify=bookedClassifier(state,ledger,bank,analysis,"household"),classifyPayments=bookedClassifier(state,ledger,bank,analysis);
+ const classify=bookedClassifier(state,ledger,bank,analysis,"household");
+ const classes=new Map(rows.map(r=>[r.id,classify(r,counted)])),ids=new Set([...(bank?.accounts||[]).map(a=>a.id),...rows.map(r=>r.accountId)].filter(id=>!excluded.has(id)));
+ const targets=calendarTransferEvidence(rows,classes,ids),reviewReturns=calendarReviewReturns(rows,classes),timeline=calendarSavingsTimeline(state);
+ const savingsAt=date=>timeline.filter(x=>x.from<=date).at(-1)?.accountId||null;
  for(const r of rows){
   const month=monthAt(monthIndex(r.date));if(!byMonth.has(month))byMonth.set(month,{booked:emptyBookedTotals(),internalSavingsIn:0,internalSavingsOut:0,first:r.date,last:r.date});
-  const p=byMonth.get(month),c=classify(r,counted),payment=classifyPayments(r,counted);
-  applyBookedRow(p.booked,r,c);
-  // Only the payment-account side of a proven transfer to/from the savings account
-  // is a savings allocation. Both sides still cancel in household bank movement.
-  if(c.bucket==="internal"&&payment.bucket==="savings"&&payment.internal){
-   const n=-minor(r.amount);p.internalSavingsIn+=Math.max(0,-n);p.internalSavingsOut+=Math.max(0,n);
+  const p=byMonth.get(month),base=classes.get(r.id),target=targets.get(r.id),saving=savingsAt(r.date),n=-minor(r.amount);
+  const c=target&&base.uncertain?{bucket:"internal"}:base;
+  if(c.uncertain||reviewReturns.has(r.id)){
+   p.booked.rawMovement+=n;p.booked.count++;p.booked.uncertainCount++;p.booked.uncertainMovement+=n;p.booked.uncertainAbsolute+=Math.abs(n);p.booked.unresolvedMovement=(p.booked.unresolvedMovement||0)+n;
+  }else{
+   applyBookedRow(p.booked,r,c);
+   if(c.bucket==="income"&&n<0)p.booked.incomeReturns=(p.booked.incomeReturns||0)-n;
+   // Count the payment-account side once, only during the effective savings role.
+   if(c.bucket==="internal"&&saving&&r.accountId!==saving&&target===saving){
+    p.internalSavingsIn+=Math.max(0,-n);p.internalSavingsOut+=Math.max(0,n);
+   }
   }
   if(r.date<p.first)p.first=r.date;if(r.date>p.last)p.last=r.date;
  }
@@ -2014,7 +2086,7 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank){
   const balanceDifference=complete&&totals&&Number.isFinite(opening?.booked)&&Number.isFinite(closing?.booked)&&Number.isSafeInteger(future)?minor(closing.booked)-minor(opening.booked)-totals.movement-future:null;
   years.push({year:String(year),from,to,coverageFrom:known.map(m=>m.coverageFrom).filter(Boolean).sort()[0]||null,coverageTo:known.map(m=>m.coverageTo).filter(Boolean).sort().at(-1)||null,complete,totals,months,bank:{opening:Number.isFinite(opening?.booked)?minor(opening.booked):null,closing:Number.isFinite(closing?.booked)?minor(closing.booked):null,openingSource:opening?.source||null,closingSource:closing?.source||null,future,difference:balanceDifference,independentlyVerified:false}});
  }
- return {unit:"øre",basis:"calendar-booked-v1",years};
+ return {unit:"øre",basis:"calendar-booked-v2",years};
 }
 
 function carryCashBaseline(state,result){

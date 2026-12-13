@@ -198,7 +198,7 @@ function runAccountingRegression(backend,frontend){
   tx("released","2026-02-02",-200,{accountingClass:"released-savings"}),tx("loan","2026-02-03",-20000),
   tx("private","2026-02-03",-50000,{accountId:"private"}),tx("old","2025-12-31",-321,{accountingClass:"extra-income"}),tx("future","2026-03-01",-999,{accountingClass:"extra-income"})
  ];
- const cs={agreements:[{kind:"income",samples:[{key:"salary"}]},{kind:"expense",samples:[{key:"rent"}]}],financing:["loan"],excludedAccountIds:["private"],lastFetch:{to:"2026-02-28"},pendingBankSnapshot:{date:"2026-02-28",futureComplete:true,futureBooked:[{ref:"booked-later",accountId:"pay",booking:"2026-03-01",amount:10000}]}};
+ const cs={savingsDesignationHistory:[{accountId:"save",from:"2026-01-01"}],agreements:[{kind:"income",samples:[{key:"salary"}]},{kind:"expense",samples:[{key:"rent"}]}],financing:["loan"],excludedAccountIds:["private"],lastFetch:{to:"2026-02-28"},pendingBankSnapshot:{date:"2026-02-28",futureComplete:true,futureBooked:[{ref:"booked-later",accountId:"pay",booking:"2026-03-01",amount:10000}]}};
  const cb={enabled:true,bookedTotal:28900,expectedCount:2,accounts:[{id:"pay",booked:{date:"2026-02-28",amount:26200}},{id:"save",booked:{date:"2026-02-28",amount:2700}}]};
  const blocks=["2025-12-01","2026-01-01","2026-02-01"].map(month=>({month,requestedFrom:month,checkedThrough:"2026-02-28",skipped:0,unidentified:0}));
  const annual=(rs=cr,bs=blocks,s=cs,b=cb,today="2026-02-28")=>calendarLib.calendarYearHistory(s,{rows:rs,blocks:bs},{rows:[]},today,{links:new Map()},b);
@@ -218,6 +218,35 @@ function runAccountingRegression(backend,frontend){
  check("Calendar view cannot fall back to salary-cycle annual sums or substitute unknown figures",()=>{const fs=extract(frontend,"calendarYearData","\nfunction yearMoney");const data=new Function(fs+"\nreturn calendarYearData;")();eq(data({bankHistory:{periods:[{month:"2026-02-01"}]}},"2026"),null);eq(data({calendarHistory:annual()},"2026").totals.result,510000);eq(frontend.includes("historyAnnualTotals("),false);eq(frontend.includes('amount("yearResult",t?.result,true)'),true);});
  check("Calendar history is returned to the frontend and owner audit independently of Budget selection",()=>{eq(backend.includes("bankHistory,calendarHistory,budgetCashTrace"),true);eq(backend.includes("years:calendarHistory.years.filter(y=>y.from>=exportFrom&&y.to<=range.to)"),true);eq(backend.includes('if(input.scope==="current")return report;'),true);eq(frontend.includes("renderCalendarYear(calendarYearData(budgetData,historyYear),!!budgetData)"),true);});
  check("Savings display is positive in summary and explicitly subtracted in calculation",()=>{const fn=extract(frontend,"yearSigned","\nfunction yearNegative");const signed=new Function("yearMoney",fn+"\nreturn yearSigned;")(n=>String(n));eq(signed(2400000),"+2400000");eq(signed(0),"0");eq(signed(undefined),"—");eq(frontend.includes('amount("yearSavings",t?.savings,true)'),true);eq(frontend.split('yearLine("Fratræk opsparing",yearNegative(t.savings),{savings:true})').length,3);eq(y().totals.result,510000);});
+
+ check("Legacy savings designation is effective only from the owner's confirmed date",()=>{
+  const legacy={...cs,savingsDesignationHistory:undefined,manualSavingsAccountId:"save"};
+  const r=y(annual(cr,blocks,legacy)),t=r.totals;
+  eq(t.savings,0);eq(t.releasedSavings,20000);eq(t.netInternalSavings,0);eq(t.otherReceipts,80000);eq(t.result,580000);eq(t.movement,2580000);eq(t.difference,0);
+ });
+ check("Savings roles change prospectively and do not rewrite older transfers",()=>{
+  const dated={...cs,savingsDesignationHistory:[{accountId:"save",from:"2026-02-01"},{accountId:"pay",from:"2026-02-02"}]};
+  const t=y(annual(cr,blocks,dated)).totals;eq(t.savings,0);eq(t.releasedSavings,50000);eq(t.netInternalSavings,-30000);eq(t.result,610000);eq(t.difference,0);
+ });
+ check("Same-day ambiguous duplicate credits with exact known internal debit group do not inflate receipts",()=>{
+  const k=[tx("a","2026-01-15",200,{accountId:"save",target:"pay"}),tx("b","2026-01-15",200,{accountId:"save",target:"pay"}),tx("c","2026-01-15",-200,{possibleInternal:true,externalExact:false}),tx("d","2026-01-15",-200,{possibleInternal:true,externalExact:false})];
+  const r=y(annual([...cr,...k],blocks,{...cs,savingsDesignationHistory:[]})).totals;eq(r.otherReceipts,80000);eq(r.internalMovement,0);eq(r.unresolvedMovement,0);eq(r.uncertainCount,0);eq(r.movement,2580000);eq(r.difference,0);
+ });
+ check("Unmatched transfer uncertainty is neither income nor spending and reconciles separately",()=>{
+  const r=y(annual([...cr,tx("uncertain","2026-02-15",-99,{possibleInternal:true,externalExact:false}),tx("uncertain2","2026-02-16",20,{possibleInternal:true,externalExact:false})])).totals;
+  eq(r.otherReceipts,110000);eq(r.spending,300000);eq(r.result,510000);eq(r.unresolvedMovement,7900);eq(r.uncertainCount,2);eq(r.movement,2587900);eq(r.difference,0);
+ });
+ check("An unverified same-account receipt and assumed private return are both held for review, not relabeled as proven income",()=>{
+  const rows=[...cr,tx("unknown-large","2026-01-10",-29000,{externalExact:false}),tx("assumed-return","2026-01-17",29000,{sharedBoundary:true,ownerAssumedReturn:true})];
+  const t=y(annual(rows)).totals;eq(t.income,1000000);eq(t.otherReceipts,110000);eq(t.result,510000);eq(t.unresolvedMovement,0);eq(t.uncertainCount,2);eq(t.uncertainAbsolute,5800000);eq(t.difference,0);
+  const ambiguous=y(annual([...rows,tx("unknown-large2","2026-01-11",-29000,{externalExact:false})])).totals;eq(ambiguous.income,-1900000);eq(ambiguous.incomeReturns,2900000);eq(ambiguous.uncertainCount,0);
+ });
+ check("Calendar view rejects obsolete incorrect annual report and exposes unresolved movements",()=>{
+  const fn=extract(frontend,"calendarYearData","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
+  eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v1"}},"2026"),null);eq(get({calendarHistory:annual()},"2026").totals.result,510000);
+  eq(frontend.includes("Uafklarede bankbevægelser (netto)"),true);eq(frontend.includes("syncMobileNavViewport"),true);
+ });
+ check("Savings rebind preserves the first date and records a changed role prospectively",()=>{const src=extract(backend,"calendarSavingsTimeline","\nfunction calendarTransferEvidence"),lib=new Function(src+"\nreturn {calendarSavingsTimeline,recordSavingsDesignation};")();const s={manualSavingsAccountId:"save"};lib.recordSavingsDesignation(s,"save","2026-12-13");eq(s.savingsDesignationHistory.length,1);eq(s.savingsDesignationHistory[0].from,"2026-12-07");lib.recordSavingsDesignation(s,"next","2026-12-14");eq(s.savingsDesignationHistory[1].accountId,"next");eq(s.savingsDesignationHistory[1].from,"2026-12-14");});
  return tests;
 }
 
