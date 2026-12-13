@@ -1327,7 +1327,8 @@ async function unifiedView(u:string,d:any,m:unknown,connected:boolean,includePla
  const currentRange=selected===info.currentMonth?(info.ready?info.periods.find(p=>p.month===selected&&p.open):{from:monthAt(monthIndex(today)),to:today}):null;
  const currentCashContext=currentRange&&d.state.spendingEnabled?periodCashContext(d.state,archive,ledger,info,today,result,analysis,bank,currentRange,spendView(d.state,archive.rows,ledger,currentRange,analysis),result.projection,true,true):null;
  const accounting=currentCashContext?.accounting||null,budgetCashTrace=currentCashContext?.moneyTrace||null;
- if(accounting){const p=bankHistory.periods.find(p=>p.from===accounting.from&&p.open);if(p){p.income=(accounting.income+(accounting.pendingBank?.receivedCredits||0)+(accounting.pendingBank?.futureBooked?.credits||0))/100;p.expense=accounting.expense/100;p.savings=accounting.savingsNet/100;p.savingsIn=accounting.savingsDeposited/100;p.savingsOut=accounting.savingsReleased/100;p.spending=(accounting.spending??accounting.bookedSpending)/100;p.result=(accounting.income+(accounting.pendingBank?.receivedCredits||0)+(accounting.pendingBank?.futureBooked?.credits||0)-accounting.expense-accounting.savingsNet-(accounting.spending??accounting.bookedSpending)+accounting.otherMovement)/100;}}
+ // Historical reporting is booked-only and must not depend on the selected Budget month.
+ // Reservations, forecasts and future-booked adjustments belong to current accounting, not bankHistory.
  const sourceNames=rawState.netSourceNames||{};
  for(const a of view.agreements){const label=sourceNames[a.id];if(a.derived&&typeof label==="string"&&label.trim()&&label.length<=100){a.name=label;const row=result.rows.find(r=>r.id===a.id);if(row)row.name=label;}}
  const privateRows=new Map(archive.rows.filter(r=>privatePurchaseMask(d.state,r.id)!==null).map(r=>[r.id,r]));
@@ -1775,16 +1776,17 @@ function historicalBalanceAt(state,archive,bank,date){
    const first=monthAt(m),last=cycleDay(monthAt(m+1),-1),start=from>first?from:first,end=snapshot<last?snapshot:last,b=blocks.get(first);
    if(!b||!b.requestedFrom||b.requestedFrom>start||!b.checkedThrough||b.checkedThrough<end||b.skipped||b.unidentified)return null;
   }
-  const seen=new Set();
+  const seen=new Map();
   for(const r of archive.rows||[]){
    if(r.date<from||r.date>snapshot)continue;
    if(!r.id||!ids.has(r.accountId)||!Number.isFinite(r.amount))return null;
-   if(seen.has(r.id))continue;seen.add(r.id);
+   const identity=JSON.stringify([r.date,r.accountId,minor(r.amount)]);
+   if(seen.has(r.id)){if(seen.get(r.id)!==identity)return null;continue;}seen.set(r.id,identity);
    // spendRecord uses positive amounts for debits, so reverse them.
    balance+=minor(r.amount);if(saved!==null&&r.accountId===savingsId)saved+=minor(r.amount);
   }
  }
- return {date,booked:balance/100,protected:saved===null?null:Math.max(0,saved)/100,free:saved===null?null:(balance-Math.max(0,saved))/100,estimated:date!==snapshot};
+ return {date,booked:balance/100,protected:saved===null?null:Math.max(0,saved)/100,free:saved===null?null:(balance-saved)/100,estimated:date!==snapshot,source:date===snapshot?"bank-snapshot":"reconstructed"};
 }
 function historicalClosing(state,archive,bank,range,today){
  const snapshot=state.lastFetch?.to;
@@ -1857,7 +1859,20 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
  const movement=ordered.reduce((n,p)=>n+minor(p.rawMovement),0);
  const current=usable?historicalBalanceAt(state,archive,bank,snapshot):null;
  const snap=accountingBank(state,bank),anchors=(state.accountingOpenings||[]).filter(a=>snap&&a.scope===snap.scope&&a.saving===snap.saving);
- const withBalances=cashRows.map(p=>{const a=anchors.find(x=>x.from===p.from),next=anchors.find(x=>x.from===cycleDay(p.to,1));return {...p,openingBalance:a?{date:cycleDay(p.from,-1),free:a.amount/100,estimated:true,source:a.source}:historicalBalanceAt(state,archive,bank,cycleDay(p.from,-1)),closingBalance:!p.open&&next?{date:p.to,free:next.amount/100,estimated:true,source:next.source}:historicalClosing(state,archive,bank,p,today)};});
+ // Only an independently observed bank snapshot may override a reconstruction.
+ const balanceFor=(date,derived)=>{
+  const a=anchors.find(x=>x.from===cycleDay(date,1)&&x.source==="previous-bank-snapshot"&&Number.isSafeInteger(x.amount));
+  if(!a)return derived;
+  const difference=Number.isFinite(derived?.free)?a.amount-minor(derived.free):null;
+  return {date,free:a.amount/100,estimated:false,source:a.source,reconciliationDifference:difference===null?null:difference/100};
+ };
+ const withBalances=cashRows.map(p=>{
+  const openingDate=cycleDay(p.from,-1);
+  const openingBalance=balanceFor(openingDate,historicalBalanceAt(state,archive,bank,openingDate));
+  const derived=historicalClosing(state,archive,bank,p,today);
+  const closingBalance=p.open?derived:balanceFor(p.to,derived);
+  return {...p,openingBalance,closingBalance};
+ });
  return {periods:withBalances,balance:current?.booked??null,freeBalance:current?.free??null,asOf:current?.date??null,from:first?.from||null,to:last?.to||null,opening:usable&&contiguous?(minor(bank.bookedTotal)-movement)/100:null,openingVerified:false};
 }
 
@@ -2244,16 +2259,12 @@ function accountingTransferTarget(r,ids){
  return target&&target!==r.accountId&&ids.has(target)&&(r.internalExact||r.transfer||r.possibleInternal)?target:null;
 }
 function accountingOpening(state,archive,bank,range,snap){
- const previous=(state.accountingOpenings||[]).find(x=>x.from===range.from&&x.scope===snap.scope&&x.saving===snap.saving);
+ const previous=(state.accountingOpenings||[]).find(x=>x.from===range.from&&x.scope===snap.scope&&x.saving===snap.saving&&x.source==="previous-bank-snapshot");
  if(previous&&Number.isSafeInteger(previous.amount))return {amount:previous.amount,source:previous.source,anchoredAt:previous.anchoredAt||null};
- const base=state.cashBaseline;
- if(base?.complete&&base.from===range.from&&base.accounts===snap.scope&&base.sessionTag===state.bankBalances?.sessionTag&&Number.isSafeInteger(base.opening)){
-  const saving=bank.accounts.find(a=>a.id===snap.saving);
-  const savingMovement=(archive.rows||[]).filter(r=>r.accountId===snap.saving&&r.date>=range.from&&r.date<=snap.date).reduce((n,r)=>n-minor(r.amount),0);
-  return {amount:base.opening-minor(saving.booked.amount)+savingMovement,source:"previous-derived-baseline",anchoredAt:base.fetchedAt||null};
- }
+ // A previously derived opening is not independent evidence. Reconstruct it
+ // from the latest complete booked archive; never silently reuse stale estimates.
  if((archive.rows||[]).some(r=>r.accountingManual&&r.date>=range.from&&r.date<=snap.date))return {amount:null,source:"missing",anchoredAt:null};
- const scopedIds=new Set(snap.scope.split("|"));const old=historicalBalanceAt(state,{...archive,rows:(archive.rows||[]).filter(r=>scopedIds.has(r.accountId))},bank,cycleDay(range.from,-1));
+ const old=historicalBalanceAt(state,archive,bank,cycleDay(range.from,-1));
  return old&&Number.isFinite(old.free)?{amount:minor(old.free),source:"derived",anchoredAt:snap.fetchedAt}:{amount:null,source:"missing",anchoredAt:null};
 }
 // Owner-selected one-off classifications and temporary missing booked entries.
