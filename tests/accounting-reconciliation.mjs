@@ -23,8 +23,8 @@ function runAccountingRegression(backend,frontend){
  extract(backend,"accountingOpening","\n// Owner-selected"),
  extract(backend,"actualPeriodAmounts","\nfunction periodSpendingHistory")
  ].join("\n");
- const getBackend=new Function("minor","cycleDay","monthIndex","monthAt","chooseSavingsAccount","periodSpendingHistory","financingKeys","internalKeySet","accountingTransferTarget","reportingAdjustments","accountingBank",historicalFns+"\nreturn {historicalBalanceAt,historicalClosing,historicalCash,accountingOpening};");
- const lib=getBackend(minor,cycleDay,monthIndex,monthAt,chooseSavingsAccount,()=>periods,()=>new Set(),()=>new Set(),()=>null,()=>[],()=>snap);
+ const getBackend=new Function("minor","cycleDay","monthIndex","monthAt","chooseSavingsAccount","periodSpendingHistory","financingKeys","internalKeySet","accountingTransferTarget","reportingAdjustments","accountingBank",historicalFns+"\nreturn {historicalBalanceAt,historicalClosing,historicalCash,accountingOpening,bookedClassifier,applyBookedRow,emptyBookedTotals};");
+ const lib=getBackend(minor,cycleDay,monthIndex,monthAt,chooseSavingsAccount,()=>periods,s=>new Set(s.financing||[]),s=>new Set(s.internal||[]),(r,ids)=>ids.has(r.target)?r.target:null,()=>[],()=>snap);
  const snap={scope:"pay|save",saving:"save",date:"2026-03-05",booked:10000,fetchedAt:"fresh"};
  const bank={enabled:true,bookedTotal:120,expectedCount:2,accounts:[{id:"pay",booked:{date:snap.date,amount:100}},{id:"save",booked:{date:snap.date,amount:20}}]};
  const archive={blocks:["2026-01-01","2026-02-01","2026-03-01"].map(month=>({month,requestedFrom:month,checkedThrough:"2026-03-05",skipped:0,unidentified:0})),rows:[{id:"d1",accountId:"pay",date:"2026-02-10",amount:10},{id:"c1",accountId:"pay",date:"2026-03-01",amount:-30},{id:"d2",accountId:"pay",date:"2026-03-02",amount:20}]};
@@ -42,6 +42,43 @@ function runAccountingRegression(backend,frontend){
  check("Independent bank anchor retains discrepancy evidence",()=>{const actual={...stale,amount:9100,source:"previous-bank-snapshot"};const r=lib.historicalCash({...state,accountingOpenings:[actual]},archive,ledger,info,snap.date,analysis,bank);eq(r.periods[0].closingBalance.free,91);eq(r.periods[0].closingBalance.estimated,false);eq(r.periods[0].closingBalance.reconciliationDifference,1);});
  check("Payment balance excludes savings account even when savings is overdrawn",()=>{const b={...bank,bookedTotal:80,accounts:[bank.accounts[0],{id:"save",booked:{date:snap.date,amount:-20}}]};eq(lib.historicalBalanceAt(state,archive,b,snap.date).free,100);});
  check("Every period booked movement reconciles to consecutive reconstructed payment balances",()=>{const r=lib.historicalCash(state,archive,ledger,info,snap.date,analysis,bank);for(const p of r.periods)eq(minor(p.closingBalance.free)-minor(p.openingBalance.free),minor(p.rawMovement));});
+ check("Canonical booked classifications preserve the payment movement exactly",()=>{
+  const accounts=[...bank.accounts,{id:"pay2",booked:{date:snap.date,amount:0}}];
+  const scoped={...bank,accounts};
+  const data={...state,financing:["loan"],agreements:[{kind:"expense",samples:[{key:"bill"}]}]};
+  const rows=[
+   {id:"salary",accountId:"pay",amount:-1000,externalExact:true},
+   {id:"bill",accountId:"pay",amount:200},
+   {id:"purchase",accountId:"pay",amount:100},
+   {id:"refund",accountId:"pay",amount:-25,refund:true},
+   {id:"deposit",accountId:"pay",target:"save",amount:50},
+   {id:"deposit2",accountId:"save",target:"pay",amount:-50},
+   {id:"release",accountId:"pay",target:"save",amount:-10},
+   {id:"release2",accountId:"save",target:"pay",amount:10},
+   {id:"transfer",accountId:"pay",target:"pay2",amount:30},
+   {id:"transfer2",accountId:"pay2",target:"pay",amount:-30},
+   {id:"loan",accountId:"pay",amount:-500},
+   {id:"unclear",accountId:"pay",amount:15,possibleInternal:true}
+  ];
+  const classify=lib.bookedClassifier(data,ledger,scoped,analysis),p=lib.emptyBookedTotals();
+  for(const r of rows)lib.applyBookedRow(p,r,classify(r,new Set(["purchase","refund","unclear"])));
+  eq(p.income,100000);eq(p.expense,20000);eq(p.spending,9000);eq(p.savings,4000);eq(p.financingMovement,50000);eq(p.internalMovement,0);eq(p.uncertainCount,1);
+  eq(p.rawMovement-p.protectedMovement,p.income-p.expense-p.spending-p.savings+p.internalMovement+p.financingMovement);
+ });
+ check("Per-account reconstructed balances add up exactly",()=>{
+  const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
+  eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
+  eq(b.accounts.filter(a=>!a.isSavings).reduce((n,a)=>n+minor(a.amount),0),minor(b.free));
+ });
+ check("Period reconciliation uses payment movement rather than combined savings movement",()=>{
+  const extra={...archive,rows:[...archive.rows,{id:"saving",accountId:"save",date:"2026-03-02",amount:-5}]};
+  const r=lib.historicalCash(state,extra,ledger,info,snap.date,analysis,bank);
+  eq(r.periods[1].protectedMovement,5);eq(r.periods[1].paymentMovement,10);eq(r.periods[1].reconciliationDifference,0);
+ });
+ check("Unverified manual booking cannot fabricate an earlier bank balance",()=>{
+  const extra={...archive,rows:[...archive.rows,{id:"manual",accountId:"pay",date:"2026-03-02",amount:5,accountingManual:true}]};
+  eq(lib.historicalBalanceAt(state,extra,bank,"2026-02-27"),null);
+ });
  const frontFns=extract(frontend,"periodBalanceResult","\nfunction historyBreakdown");
  const display=new Function("cents",frontFns+"\nreturn {periodBalanceResult,historySaldoLabel};")(minor);
  check("History does not change when user opens another Budget month",()=>{const p={...periods[1],closingBalance:{date:snap.date,free:100,estimated:false}};eq(display.periodBalanceResult(p,{accounting:{from:p.from,current:1}}),10000);eq(display.periodBalanceResult(p,{}),10000);});
