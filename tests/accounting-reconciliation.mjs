@@ -215,7 +215,7 @@ function runAccountingRegression(backend,frontend){
  check("Unbooked manual amounts and future records never enter annual actuals",()=>{const r=y(annual([...cr,tx("manual","2026-02-10",-1200,{accountingManual:true,accountingClass:"extra-income"})]));eq(r.totals.income,1000000);eq(r.complete,false);eq(r.totals.result,510000);});
  check("Historical payments from an account now designated savings are still household expenses",()=>{const r=y(annual([...cr,tx("old-payment","2026-01-15",10.23,{accountId:"save",category:"Groceries"})]));eq(r.totals.spending,301023);eq(r.totals.result,508977);eq(r.totals.difference,0);});
  check("Refunds reduce consumption exactly once and signed cents are preserved",()=>{const r=y(annual([...cr,tx("refund","2026-02-08",-12.34,{refund:true})]));eq(r.totals.spending,298766);eq(r.totals.result,511234);eq(r.totals.movement,2581234);eq(r.totals.difference,0);});
- check("Calendar view cannot fall back to salary-cycle annual sums or substitute unknown figures",()=>{const fs=extract(frontend,"calendarYearData","\nfunction yearMoney");const data=new Function(fs+"\nreturn calendarYearData;")();eq(data({bankHistory:{periods:[{month:"2026-02-01"}]}},"2026"),null);eq(data({calendarHistory:annual()},"2026").totals.result,510000);eq(frontend.includes("historyAnnualTotals("),false);eq(frontend.includes('amount("yearResult",t?.result,true)'),true);});
+ check("Calendar view cannot fall back to salary-cycle annual sums or substitute unknown figures",()=>{const fs=extract(frontend,"calendarYearData","\nfunction yearMoney");const data=new Function(fs+"\nreturn calendarYearData;")();eq(data({bankHistory:{periods:[{month:"2026-02-01"}]}},"2026"),null);eq(data({calendarHistory:annual()},"2026").totals.result,510000);eq(frontend.includes("historyAnnualTotals("),false);eq(frontend.includes('amount("yearResult",b?.closing,true)'),true);});
  check("Calendar history is returned to the frontend and owner audit independently of Budget selection",()=>{eq(backend.includes("bankHistory,calendarHistory,budgetCashTrace"),true);eq(backend.includes("years:calendarHistory.years.filter(y=>y.from>=exportFrom&&y.to<=range.to)"),true);eq(backend.includes('if(input.scope==="current")return report;'),true);eq(frontend.includes("renderCalendarYear(calendarYearData(budgetData,historyYear),!!budgetData)"),true);});
  check("Savings display is positive in summary and explicitly subtracted in calculation",()=>{const fn=extract(frontend,"yearSigned","\nfunction yearNegative");const signed=new Function("yearMoney",fn+"\nreturn yearSigned;")(n=>String(n));eq(signed(2400000),"+2400000");eq(signed(0),"0");eq(signed(undefined),"—");eq(frontend.includes('amount("yearSavings",t?.savings,true)'),true);eq(frontend.split('yearLine("Fratræk opsparing",yearNegative(t.savings),{savings:true})').length,3);eq(y().totals.result,510000);});
 
@@ -248,6 +248,33 @@ function runAccountingRegression(backend,frontend){
  });
  check("Savings rebind preserves the first date and records a changed role prospectively",()=>{const src=extract(backend,"calendarSavingsTimeline","\nfunction calendarTransferEvidence"),lib=new Function(src+"\nreturn {calendarSavingsTimeline,recordSavingsDesignation};")();const s={manualSavingsAccountId:"save"};lib.recordSavingsDesignation(s,"save","2026-12-13");eq(s.savingsDesignationHistory.length,1);eq(s.savingsDesignationHistory[0].from,"2026-12-07");lib.recordSavingsDesignation(s,"next","2026-12-14");eq(s.savingsDesignationHistory[1].accountId,"next");eq(s.savingsDesignationHistory[1].from,"2026-12-14");});
  check("Mobile navigation stays fixed at bottom without overscroll-driven offsets",()=>{eq(frontend.includes("html,body{overscroll-behavior-y:none}#app>.nav{position:fixed;top:auto;bottom:0"),true);eq(frontend.includes("nav-viewport-offset"),false);eq(frontend.includes("queueMobileNavViewport"),false);eq(frontend.includes("padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))"),true);});
+
+ check("Annual headline is the observed balance, not a classified flow",()=>{
+  const r=y(),b=r.bank;eq(r.totals.result,510000);eq(b.closing,2890000);eq(b.calculatedClosing,2890000);eq(b.difference,0);eq(b.asOf,"2026-02-28");eq(b.closingSource,"bank-snapshot");eq(r.months.at(-1).closing,b.closing);
+ });
+ check("Negative annual flow and positive cash balance reconcile including future-booked money",()=>{
+  const fn=extract(backend,"calendarCashBridge","\nfunction calendarYearHistory"),bridge=new Function("minor",fn+"\nreturn calendarCashBridge;")(minor);
+  const t={result:-700000,netInternalSavings:0,internalMovement:20000,financingMovement:500000,unresolvedMovement:280000,movement:100000};
+  const b=bridge(t,{booked:0,source:"reconstructed"},{booked:7000,date:"2026-12-13",source:"bank-snapshot"},600000,true);
+  eq(b.closing,700000);eq(b.calculatedClosing,700000);eq(b.otherMovements,800000);eq(b.difference,0);eq(b.classifiedDifference,0);eq(b.independentlyVerified,false);
+  const mismatch=bridge({...t,movement:100001},{booked:0},{booked:7000},600000,true);eq(mismatch.classifiedDifference,1);
+  const missing=bridge(t,null,{booked:7000},null,false);eq(missing.closing,700000);eq(missing.calculatedClosing,null);eq(missing.difference,null);
+ });
+ check("Unknown future booking or incomplete coverage never fabricates a reconstructed opening",()=>{
+  const r=y(annual(cr,blocks,{...cs,pendingBankSnapshot:undefined}));eq(r.bank.closing,2890000);eq(r.bank.opening,null);eq(r.bank.future,null);eq(r.bank.calculatedClosing,null);eq(r.months[0].closing,null);
+  const partial=y(annual(cr,blocks.filter(b=>b.month!=="2026-01-01")));eq(partial.bank.closing,2890000);eq(partial.bank.opening,null);eq(partial.bank.calculatedClosing,null);
+ });
+ check("Stale snapshot limits current-year report to its real as-of date, excluding later transactions",()=>{
+  const late=tx("late","2026-03-01",-400);const r=y(annual([...cr,late],blocks,cs,cb,"2026-03-02"));eq(r.to,"2026-02-28");eq(r.bank.asOf,"2026-02-28");eq(r.totals.income,1000000);eq(r.months.length,2);
+ });
+ check("Invalid bank account totals are not displayed as observed balances",()=>{
+  const wrong=y(annual(cr,blocks,cs,{...cb,bookedTotal:28901}));eq(wrong.bank.closing,null);eq(wrong.bank.calculatedClosing,null);
+ });
+ check("Annual and monthly cash balances use the v3 report, with classified subtotal labeled separately",()=>{
+  const fn=extract(frontend,"calendarYearData","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
+  eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v2"}},"2026"),null);eq(get({calendarHistory:annual()},"2026").bank.closing,2890000);
+  eq(frontend.includes('metric("Saldo",m.closing,"year-month-result")'),true);eq(frontend.includes('amount("yearResult",t?.result,true)'),false);
+ });
  return tests;
 }
 

@@ -2017,10 +2017,32 @@ function calendarFutureMovement(state,archive,bank,date){
  }
  return [...seen.values()].reduce((n,r)=>n+r.amount,0);
 }
+// An observed bank snapshot is authoritative for the household balance, even
+// when some transaction classifications are unresolved. Never use a flow subtotal
+// as the closing balance or create a synthetic movement to force reconciliation.
+function calendarBankSnapshot(bank,today){
+ const accounts=bank?.accounts||[];
+ if(!bank?.enabled||!accounts.length||accounts.length!==bank.expectedCount||new Set(accounts.map(a=>a.id)).size!==accounts.length||!Number.isFinite(bank.bookedTotal))return null;
+ const date=accounts[0].booked?.date;
+ if(typeof date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today||!accounts.every(a=>a.id&&a.booked?.date===date&&Number.isFinite(a.booked.amount)&&Number.isSafeInteger(minor(a.booked.amount))))return null;
+ const booked=accounts.reduce((n,a)=>n+minor(a.booked.amount),0);
+ if(!Number.isSafeInteger(booked)||booked!==minor(bank.bookedTotal))return null;
+ return {date,booked:booked/100,source:"bank-snapshot"};
+}
+function calendarCashBridge(t,opening,closing,future,complete){
+ const asCents=v=>Number.isFinite(v?.booked)?minor(v.booked):null;
+ const start=asCents(opening),end=asCents(closing);
+ const other=t?[t.netInternalSavings,t.internalMovement,t.financingMovement,t.unresolvedMovement].reduce((n,v)=>n+v,0):null;
+ const classified=t?[t.result,t.netInternalSavings,t.internalMovement,t.financingMovement,t.unresolvedMovement].reduce((n,v)=>n+v,0):null;
+ const classifiedDifference=t?t.movement-classified:null;
+ const calculatedClosing=complete&&Number.isSafeInteger(start)&&Number.isSafeInteger(future)&&Number.isSafeInteger(classified)?start+classified+future:null;
+ return {opening:start,closing:end,openingSource:opening?.source||null,closingSource:closing?.source||null,asOf:closing?.date||null,future,otherMovements:other,movement:t?.movement??null,classifiedDifference,calculatedClosing,difference:calculatedClosing!==null&&end!==null?end-calculatedClosing:null,independentlyVerified:false};
+}
 function calendarYearHistory(state,archive,ledger,today,analysis,bank){
- const blocks=archive.blocks||[],excluded=excludedAccountIds(state),currentYear=Number(today.slice(0,4)),endMonth=monthIndex(today);
+ const blocks=archive.blocks||[],excluded=excludedAccountIds(state),currentYear=Number(today.slice(0,4));
+ const snapshot=calendarBankSnapshot(bank,today),asOf=snapshot?.date?.slice(0,4)===String(currentYear)?snapshot.date:today,endMonth=monthIndex(asOf);
  const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d+"T00:00:00Z").toISOString().slice(0,10)===d;
- const relevant=(archive.rows||[]).filter(r=>!excluded.has(r.accountId)&&validDate(r.date)&&r.date<=today);
+ const relevant=(archive.rows||[]).filter(r=>!excluded.has(r.accountId)&&validDate(r.date)&&r.date<=asOf);
  const availableMonths=[...blocks.map(b=>b.month).filter(validDate),...relevant.map(r=>monthAt(monthIndex(r.date)))].filter(m=>monthIndex(m)>=endMonth-23&&m<=today);
  const firstYear=availableMonths.length?Number(availableMonths.sort()[0].slice(0,4)):currentYear;
  const earliest=String(firstYear)+"-01-01",byMonth=new Map(),seen=new Map(),badIds=new Set(),invalidDates=new Set();
@@ -2043,7 +2065,7 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank){
  }
  const rows=[...seen.values()].filter(r=>!badIds.has(r.id));
  const globalInvalid=(archive.rows||[]).some(r=>!excluded.has(r.accountId)&&!validDate(r.date));
- const counted=new Set(spendView(state,rows,ledger,{from:earliest,to:today},analysis).rows.filter(countedSpending).map(r=>r.id));
+ const counted=new Set(spendView(state,rows,ledger,{from:earliest,to:asOf},analysis).rows.filter(countedSpending).map(r=>r.id));
  const classify=bookedClassifier(state,ledger,bank,analysis,"household");
  const classes=new Map(rows.map(r=>[r.id,classify(r,counted)])),ids=new Set([...(bank?.accounts||[]).map(a=>a.id),...rows.map(r=>r.accountId)].filter(id=>!excluded.has(id)));
  const targets=calendarTransferEvidence(rows,classes,ids),reviewReturns=calendarReviewReturns(rows,classes),timeline=calendarSavingsTimeline(state);
@@ -2065,9 +2087,11 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank){
   if(r.date<p.first)p.first=r.date;if(r.date>p.last)p.last=r.date;
  }
  const balanceArchive={...archive,rows:(archive.rows||[]).filter(r=>!excluded.has(r.accountId))};
+ const futureAtSnapshot=snapshot?calendarFutureMovement(state,balanceArchive,bank,snapshot.date):null;
+ const balanceAt=date=>snapshot?.date===date?snapshot:snapshot&&Number.isSafeInteger(futureAtSnapshot)?historicalBalanceAt(state,balanceArchive,bank,date):null;
  const byBlock=new Map(blocks.map(b=>[b.month,b])),years=[];
  for(let year=firstYear;year<=currentYear;year++){
-  const from=String(year)+"-01-01",to=year===currentYear?today:String(year)+"-12-31",months=[];
+  const from=String(year)+"-01-01",to=year===currentYear?asOf:String(year)+"-12-31",months=[];
   for(let m=monthIndex(from);m<=monthIndex(to);m++){
    const month=monthAt(m),last=cycleDay(monthAt(m+1),-1),until=last<to?last:to,b=byBlock.get(month),p=byMonth.get(month);
    const coveredFrom=validDate(b?.requestedFrom)?(b.requestedFrom>month?b.requestedFrom:month):null;
@@ -2077,16 +2101,17 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank){
    const totals=covered||p?calendarAmounts(p?.booked||emptyBookedTotals(),p?.internalSavingsIn||0,p?.internalSavingsOut||0):null;
    const observedFrom=covered?(p&&p.first<coveredFrom?p.first:coveredFrom):p?.first||null;
    const observedTo=covered?(p&&p.last>coveredTo?p.last:coveredTo):p?.last||null;
-   months.push({month,from:month,to:until,coverageFrom:observedFrom,coverageTo:observedTo,complete,totals});
+   const closing=balanceAt(until);
+   months.push({month,from:month,to:until,coverageFrom:observedFrom,coverageTo:observedTo,complete,totals,closing:Number.isFinite(closing?.booked)?minor(closing.booked):null,closingSource:closing?.source||null});
   }
   const known=months.filter(m=>m.totals!==null),complete=months.length>0&&months.every(m=>m.complete);
   const totals=known.length?Object.fromEntries(Object.keys(known[0].totals).map(k=>[k,known.reduce((n,m)=>n+m.totals[k],0)])):null;
-  const opening=complete?historicalBalanceAt(state,balanceArchive,bank,cycleDay(from,-1)):null,closing=historicalBalanceAt(state,balanceArchive,bank,to);
-  const future=closing?(to===state.lastFetch?.to?calendarFutureMovement(state,archive,bank,to):0):null;
-  const balanceDifference=complete&&totals&&Number.isFinite(opening?.booked)&&Number.isFinite(closing?.booked)&&Number.isSafeInteger(future)?minor(closing.booked)-minor(opening.booked)-totals.movement-future:null;
-  years.push({year:String(year),from,to,coverageFrom:known.map(m=>m.coverageFrom).filter(Boolean).sort()[0]||null,coverageTo:known.map(m=>m.coverageTo).filter(Boolean).sort().at(-1)||null,complete,totals,months,bank:{opening:Number.isFinite(opening?.booked)?minor(opening.booked):null,closing:Number.isFinite(closing?.booked)?minor(closing.booked):null,openingSource:opening?.source||null,closingSource:closing?.source||null,future,difference:balanceDifference,independentlyVerified:false}});
+  const opening=complete?balanceAt(cycleDay(from,-1)):null,closing=balanceAt(to);
+  const future=closing?(snapshot?.date===to?futureAtSnapshot:0):null;
+  const bridge=calendarCashBridge(totals,opening,closing,future,complete);
+  years.push({year:String(year),from,to,coverageFrom:known.map(m=>m.coverageFrom).filter(Boolean).sort()[0]||null,coverageTo:known.map(m=>m.coverageTo).filter(Boolean).sort().at(-1)||null,complete,totals,months,bank:bridge});
  }
- return {unit:"øre",basis:"calendar-booked-v2",years};
+ return {unit:"øre",basis:"calendar-booked-v3",years};
 }
 
 function carryCashBaseline(state,result){
