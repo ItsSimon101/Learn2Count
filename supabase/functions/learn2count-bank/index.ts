@@ -807,7 +807,8 @@ function futureBookedSummary(state,archive,bank,snap){
   seen.add(p.ref);rows.push(p);
  }
  const credits=rows.reduce((n,r)=>n+Math.max(0,r.amount),0),debits=rows.reduce((n,r)=>n+Math.max(0,-r.amount),0);
- return {credits,debits,count:rows.length,ambiguous,refs:rows.map(r=>r.ref),entries:rows.map(r=>({accountId:r.accountId,amount:r.amount,booking:r.booking})),namedIncome:namedProvisionalIncome(state,rows,'future-booked'),complete:data?.date===state.lastFetch?.to&&data?.futureComplete===true};
+ const releasedCapital=rows.filter(r=>r.amount>0&&state.accountingClasses?.[r.ref]?.kind==="released-savings").reduce((n,r)=>n+r.amount,0),gifts=rows.filter(r=>r.amount>0&&state.accountingClasses?.[r.ref]?.kind==="gift").reduce((n,r)=>n+r.amount,0);
+ return {credits,debits,releasedCapital,gifts,count:rows.length,ambiguous,refs:rows.map(r=>r.ref),entries:rows.map(r=>({accountId:r.accountId,amount:r.amount,booking:r.booking})),namedIncome:namedProvisionalIncome(state,rows,'future-booked'),complete:data?.date===state.lastFetch?.to&&data?.futureComplete===true};
 }
 
 // Owner-confirmed loan instalment, returned by the bank as a reference-less pending credit.
@@ -885,7 +886,7 @@ function pendingBankSummary(state,archive,bank,snap,range){
  // Only aggregate amounts and dates leave the owner-authenticated accounting API.
  const publicRows=rows.map(({date,booking,amount})=>({date,booking,amount}));
  const effectiveDebits=free.reduce((n,a)=>{const reported=rows.filter(r=>r.accountId===a.id).reduce((s,r)=>s+Math.max(0,-r.amount),0),hold=Number.isFinite(a.available?.amount)&&Number.isFinite(a.booked?.amount)&&(a.available.type==="ITAV"||a.available.date===a.booked.date)?Math.max(0,minor(a.booked.amount)-minor(a.available.amount)):0;return n+Math.max(reported,hold);},0);
- return {checkedAt:data.checkedAt,complete,credits,debits,availableCredit,effectiveDebits,excludedLoanCredits,ambiguous:ambiguous+future.ambiguous,rows:publicRows,namedIncome:[...future.namedIncome,...namedProvisionalIncome(state,rows,'pending')],futureBooked:{credits:future.credits,debits:future.debits,count:future.count,complete:future.complete}};
+ return {checkedAt:data.checkedAt,complete,credits,debits,availableCredit,effectiveDebits,excludedLoanCredits,ambiguous:ambiguous+future.ambiguous,rows:publicRows,namedIncome:[...future.namedIncome,...namedProvisionalIncome(state,rows,'pending')],futureBooked:{credits:future.credits,debits:future.debits,releasedCapital:future.releasedCapital,gifts:future.gifts,count:future.count,complete:future.complete}};
 }
 function applyPendingBank(result,p){
  // Bank holds and reported pending debits overlap. Count the larger amount,
@@ -1913,11 +1914,14 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
   const openingBalance=balanceFor(openingDate,historicalBalanceAt(state,archive,bank,openingDate));
   const derived=historicalClosing(state,archive,bank,p,today);
   const closingBalance=p.open?derived:balanceFor(p.to,derived);
-  const reconciliationDifference=Number.isFinite(openingBalance?.free)&&Number.isFinite(closingBalance?.free)?(minor(closingBalance.free)-minor(openingBalance.free)-minor(p.paymentMovement))/100:null;
-  const householdReconciliationDifference=Number.isFinite(openingBalance?.booked)&&Number.isFinite(closingBalance?.booked)?(minor(closingBalance.booked)-minor(openingBalance.booked)-minor(p.rawMovement))/100:null;
-  return {...p,openingBalance,closingBalance,reconciliationDifference,householdReconciliationDifference};
+  const future=state.pendingBankSnapshot,known=new Set((archive.rows||[]).filter(r=>!r.accountingManual).map(r=>r.id));
+  const futureRows=p.open&&closingBalance?.date===snapshot&&future?.date===snapshot&&future.futureComplete===true?[...new Map((future.futureBooked||[]).filter(r=>currentIds.has(r.accountId)&&!known.has(r.ref)).map(r=>[r.ref,r])).values()]:[];
+  const futureMovement=futureRows.reduce((n,r)=>n+r.amount,0),futurePaymentMovement=futureRows.filter(r=>r.accountId!==snap?.saving).reduce((n,r)=>n+r.amount,0);
+  const reconciliationDifference=Number.isFinite(openingBalance?.free)&&Number.isFinite(closingBalance?.free)?(minor(closingBalance.free)-minor(openingBalance.free)-minor(p.paymentMovement)-futurePaymentMovement)/100:null;
+  const householdReconciliationDifference=Number.isFinite(openingBalance?.booked)&&Number.isFinite(closingBalance?.booked)?(minor(closingBalance.booked)-minor(openingBalance.booked)-minor(p.rawMovement)-futureMovement)/100:null;
+  return {...p,openingBalance,closingBalance,futureMovement:futureMovement/100,futurePaymentMovement:futurePaymentMovement/100,reconciliationDifference,householdReconciliationDifference};
  });
- return {periods:withBalances,balance:current?.booked??null,freeBalance:current?.free??null,asOf:current?.date??null,from:first?.from||null,to:last?.to||null,opening:usable&&contiguous?(minor(bank.bookedTotal)-movement)/100:null,openingVerified:false};
+ return {periods:withBalances,balance:current?.booked??null,freeBalance:current?.free??null,asOf:current?.date??null,from:first?.from||null,to:last?.to||null,opening:usable&&contiguous?historicalBalanceAt(state,archive,bank,cycleDay(first.from,-1))?.booked??null:null,openingVerified:false};
 }
 
 function carryCashBaseline(state,result){
@@ -2246,13 +2250,14 @@ function auditSnapshot(state,archive,ledger,info,range,bank,combined,view,analys
  const redacted=(r)=>hidden(r.id)||hidden(analysis?.links?.get(r.id)?.original?.id);
  const category=r=>{const c=(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;return spendCategories.includes(c)?c:"Øvrigt";};
  const transactionRows=[],privateAggregate=new Map(),unknown={count:0};
+ const classify=bookedClassifier(state,ledger,bank,analysis,"household"),counted=new Set(fullView.rows.filter(countedSpending).map(r=>r.id));
  const ownAliases=new Map([...excluded].map((id,i)=>[id,"P"+(i+1)]));
  const accountLabel=id=>accountAliases.get(id)||ownAliases.get(id)||null;
  for(const r of new Map((archive.rows||[]).filter(r=>r.date>=exportFrom&&r.date<=range.to).map(r=>[r.id,r])).values()){
   if(!r.id||excluded.has(r.accountId))continue;
   if(!accountAliases.has(r.accountId)||!Number.isFinite(r.amount)){unknown.count++;continue;}
   const a=agreementByReceipt.get(r.id),m=manualByReceipt.get(r.id),v=visible.get(r.id),link=analysis?.links?.get(r.id);
-  const classification=fin.has(r.id)?"financing":r.sharedBoundary?"shared_boundary":internal.has(r.id)||r.transfer||r.possibleInternal?"internal_or_uncertain":m?.fromSpending?"moved_to_budget":a?.kind||m?.kind||(link?"refund":r.amount<0?"other_credit":category(r)==="Ikke forbrug"?"excluded_spending":"spending");
+  const bookedClass=classify(r,counted),classification=r.accountingClass|| (bookedClass.bucket==="internal"||bookedClass.uncertain?"internal_or_uncertain":bookedClass.bucket==="income"&&r.sharedBoundary?"shared_boundary":bookedClass.bucket==="income"&&bookedClass.other?"other_credit":bookedClass.bucket==="expense"&&m?.fromSpending?"moved_to_budget":bookedClass.bucket==="spending"&&link?"refund":bookedClass.bucket);
   const amount=-minor(r.amount);
   if(redacted(r)){
    const period=info.ready?info.periods.find(p=>r.date>=p.from&&r.date<=p.to)?.month:r.date.slice(0,7)+"-01";
@@ -2563,7 +2568,7 @@ async function spendingAction(u:string,input:any){
  const limits=financeSettings(d.state).limits;
  const categoryTotals={};for(const r of view.rows)if(countedSpending(r))categoryTotals[r.category]=(categoryTotals[r.category]||0)+minor(r.amount);
  const categoryGoals=(activePeriod||(!info.ready&&sameMonth))?Object.entries(limits).map(([category,limit])=>({category,limit,spent:(categoryTotals[category]||0)/100})):[]; 
- return {enabled:true,connected:!!conn.connected,sharedAccountCount:scope.excludedCount,...view,accounting,actualPeriod,reconciliation,cash,closing,moneyTrace,comparison,spendingComparison,reserve,daily,categoryGoals,consent:consentNotice(conn),refunds:{matched:[...analysis.links.values()].filter(x=>x.original.date>=range.from&&x.original.date<=range.to).length,unmatched:analysis.uncertain.filter(id=>rows.some(r=>r.id===id&&r.date>=range.from&&r.date<=range.to)).length},categories:spendCategories,from:range.from,to:range.to,coverageComplete:coversSpendingRange(decoded,range.from,range.to,monthAt,monthIndex,cycleDay),coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:(activePeriod||sameMonth)&&displayBudget?(minor(displayBudget.income)-minor(displayBudget.expense)-minor(displayBudget.savings))/100:null,allowanceProjected:!!currentBudget,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
+ return {enabled:true,connected:!!conn.connected,sharedAccountCount:scope.excludedCount,...view,accounting,actualPeriod,reconciliation,cash,closing,moneyTrace,comparison,spendingComparison,reserve,daily,categoryGoals,consent:consentNotice(conn),refunds:{matched:[...analysis.links.values()].filter(x=>x.original.date>=range.from&&x.original.date<=range.to).length,unmatched:analysis.uncertain.filter(id=>rows.some(r=>r.id===id&&r.date>=range.from&&r.date<=range.to)).length},categories:spendCategories,from:range.from,to:range.to,coverageComplete:coversSpendingRange(decoded,range.from,range.to,monthAt,monthIndex,cycleDay),coverage:decoded.map((p:any)=>({month:p.month,from:p.from,to:p.to,updated:p.updated,checkedThrough:p.checkedThrough})),lastSync:decoded.map((p:any)=>p.updated).sort().at(-1)||null,cycle:info,period:activePeriod,bankBalances:bank,allowance:currentBudget&&accounting?accounting.allowance===null?null:accounting.allowance/100:(activePeriod||sameMonth)&&displayBudget?(minor(displayBudget.income)-minor(displayBudget.expense)-minor(displayBudget.savings)+minor(displayBudget.gifts||0))/100:null,allowanceProjected:!!currentBudget,skipped:Math.max(0,...decoded.map((p:any)=>p.skipped||0)),unidentified:Math.max(0,...decoded.map((p:any)=>p.unidentified||0))};
 }
 
 async function budgetSync(u:string,months:number,automatic=false){
