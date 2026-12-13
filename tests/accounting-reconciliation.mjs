@@ -65,6 +65,24 @@ function runAccountingRegression(backend,frontend){
   eq(p.income,100000);eq(p.expense,20000);eq(p.spending,9000);eq(p.savings,4000);eq(p.financingMovement,50000);eq(p.internalMovement,0);eq(p.uncertainCount,1);
   eq(p.rawMovement-p.protectedMovement,p.income-p.expense-p.spending-p.savings+p.internalMovement+p.financingMovement);
  });
+ check("Household income is independent of the current savings designation",()=>{
+  const data={...state,financing:["loan"],agreements:[]};
+  const rows=[
+   {id:"salary",accountId:"save",amount:-1000,externalExact:true},
+   {id:"loan",accountId:"save",amount:-2000},
+   {id:"transfer",accountId:"save",target:"pay",amount:600},
+   {id:"transfer2",accountId:"pay",target:"save",amount:-600},
+   {id:"purchase",accountId:"save",amount:50}
+  ];
+  const classify=lib.bookedClassifier(data,ledger,bank,analysis,"household"),p=lib.emptyBookedTotals();
+  for(const r of rows)lib.applyBookedRow(p,r,classify(r,new Set()));
+  eq(p.income,100000);eq(p.spending,5000);eq(p.financingMovement,200000);eq(p.savings,0);eq(p.internalMovement,0);eq(p.rawMovement,295000);
+ });
+ check("Household period reconciliation includes all scoped accounts",()=>{
+  const extra={...archive,rows:[...archive.rows,{id:"saving",accountId:"save",date:"2026-03-02",amount:-5}]};
+  const r=lib.historicalCash(state,extra,ledger,info,snap.date,analysis,bank);
+  eq(r.periods[1].household.income,35);eq(r.periods[1].household.rawMovement,15);eq(r.periods[1].household.classificationDifference,0);eq(r.periods[1].householdReconciliationDifference,0);
+ });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
   eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
