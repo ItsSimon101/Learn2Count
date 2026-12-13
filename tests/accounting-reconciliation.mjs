@@ -100,6 +100,12 @@ function runAccountingRegression(backend,frontend){
   const result=calculate({bankBalances:{sessionTag:"session"},cashBaseline:{opening:-1000,sessionTag:"session",accounts:"pay",from:"2026-01-01",through:"2026-01-10",complete:true,fetchedAt:"old",entries:[]} },[],{from:"2026-01-01",to:"2026-01-20"},{bookedTotal:100,fetchedAt:"new"},[],{rows:[],manual:[]},null,null);
   eq(result.actual,100);eq(result.opening,50);eq(result.forecast,100);eq(result.priorEstimateDifference,60);eq(result.independent,false);
  });
+ check("Released savings increase cash without inflating income",()=>{
+  const classify=lib.bookedClassifier(state,ledger,bank,analysis),p=lib.emptyBookedTotals();
+  const r={id:"capital",accountId:"pay",amount:-2880,accountingClass:"released-savings",externalExact:true};
+  lib.applyBookedRow(p,r,classify(r,new Set()));
+  eq(p.income,0);eq(p.savings,-288000);eq(p.savingsOut,288000);eq(p.releasedCapital,288000);eq(p.rawMovement,288000);eq(p.uncertainCount,0);
+ });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
   eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
