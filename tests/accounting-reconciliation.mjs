@@ -114,6 +114,18 @@ function runAccountingRegression(backend,frontend){
   const c={...r,id:"receipt",amount:-100};lib.applyBookedRow(p,c,classify(c,new Set()));
   eq(p.rawMovement,0);eq(p.internalMovement,0);eq(p.count,2);
  });
+ check("Gifts increase cash but not ordinary income",()=>{
+  const classify=lib.bookedClassifier(state,ledger,bank,analysis),p=lib.emptyBookedTotals();
+  const r={id:"gift",accountId:"pay",amount:-100,accountingClass:"gift",externalExact:true};
+  lib.applyBookedRow(p,r,classify(r,new Set()));eq(p.income,0);eq(p.gifts,10000);eq(p.rawMovement,10000);
+ });
+ check("Future-booked snapshot receipts are not included twice in reconstructed openings",()=>{
+  const future={...state,pendingBankSnapshot:{date:snap.date,futureComplete:true,futureBooked:[{ref:"future",accountId:"pay",booking:"2026-03-06",amount:2000}]}};
+  eq(lib.accountingOpening(future,archive,bank,range,snap).amount,7000);
+  eq(lib.historicalBalanceAt(future,archive,bank,snap.date).free,100);
+  const incomplete={...future,pendingBankSnapshot:{...future.pendingBankSnapshot,futureComplete:false}};
+  eq(lib.accountingOpening(incomplete,archive,bank,range,snap).amount,null);
+ });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
   eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
