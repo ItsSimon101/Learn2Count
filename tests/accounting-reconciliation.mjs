@@ -215,8 +215,8 @@ function runAccountingRegression(backend,frontend){
  check("Unbooked manual amounts and future records never enter annual actuals",()=>{const r=y(annual([...cr,tx("manual","2026-02-10",-1200,{accountingManual:true,accountingClass:"extra-income"})]));eq(r.totals.income,1000000);eq(r.complete,false);eq(r.totals.result,510000);});
  check("Historical payments from an account now designated savings are still household expenses",()=>{const r=y(annual([...cr,tx("old-payment","2026-01-15",10.23,{accountId:"save",category:"Groceries"})]));eq(r.totals.spending,301023);eq(r.totals.result,508977);eq(r.totals.difference,0);});
  check("Refunds reduce consumption exactly once and signed cents are preserved",()=>{const r=y(annual([...cr,tx("refund","2026-02-08",-12.34,{refund:true})]));eq(r.totals.spending,298766);eq(r.totals.result,511234);eq(r.totals.movement,2581234);eq(r.totals.difference,0);});
- check("Calendar view cannot fall back to salary-cycle annual sums or substitute unknown figures",()=>{const fs=extract(frontend,"calendarYearData","\nfunction yearMoney");const data=new Function(fs+"\nreturn calendarYearData;")();eq(data({bankHistory:{periods:[{month:"2026-02-01"}]}},"2026"),null);eq(data({calendarHistory:annual()},"2026").totals.result,510000);eq(frontend.includes("historyAnnualTotals("),false);eq(frontend.includes('amount("yearResult",b?.closing,true)'),true);});
- check("Calendar history is returned to the frontend and owner audit independently of Budget selection",()=>{eq(backend.includes("bankHistory,calendarHistory,budgetCashTrace"),true);eq(backend.includes("years:calendarHistory.years.filter(y=>y.from>=exportFrom&&y.to<=range.to)"),true);eq(backend.includes('if(input.scope==="current")return report;'),true);eq(frontend.includes("renderCalendarYear(calendarYearData(budgetData,historyYear),!!budgetData)"),true);});
+ check("Calendar view cannot fall back to salary-cycle annual sums or substitute unknown figures",()=>{const fs=extract(frontend,"calendarReports","\nfunction yearMoney");const data=new Function(fs+"\nreturn calendarYearData;")();eq(data({bankHistory:{periods:[{month:"2026-02-01"}]}},"2026"),null);eq(data({calendarHistory:annual()},"2026").totals.result,510000);eq(frontend.includes("historyAnnualTotals("),false);eq(frontend.includes('amount("yearResult",b?.closing,true)'),true);});
+ check("Calendar history is returned to the frontend and owner audit independently of Budget selection",()=>{eq(backend.includes("bankHistory,calendarHistory,budgetCashTrace"),true);eq(backend.includes("years:calendarHistory.years.filter(y=>y.from>=exportFrom&&y.to<=range.to)"),true);eq(backend.includes('if(input.scope==="current")return report;'),true);eq(frontend.includes("renderCalendarYear(report,!!budgetData)"),true);});
  check("Savings display is positive in summary and explicitly subtracted in calculation",()=>{const fn=extract(frontend,"yearSigned","\nfunction yearNegative");const signed=new Function("yearMoney",fn+"\nreturn yearSigned;")(n=>String(n));eq(signed(2400000),"+2400000");eq(signed(0),"0");eq(signed(undefined),"—");eq(frontend.includes('amount("yearSavings",t?.savings,true)'),true);eq(frontend.split('yearLine("Fratræk opsparing",yearNegative(t.savings),{savings:true})').length,3);eq(y().totals.result,510000);});
 
  check("Legacy savings designation is effective only from the owner's confirmed date",()=>{
@@ -242,7 +242,7 @@ function runAccountingRegression(backend,frontend){
   const ambiguous=y(annual([...rows,tx("unknown-large2","2026-01-11",-29000,{externalExact:false})])).totals;eq(ambiguous.income,-1900000);eq(ambiguous.incomeReturns,2900000);eq(ambiguous.uncertainCount,0);
  });
  check("Calendar view rejects obsolete incorrect annual report and exposes unresolved movements",()=>{
-  const fn=extract(frontend,"calendarYearData","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
+  const fn=extract(frontend,"calendarReports","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
   eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v1"}},"2026"),null);eq(get({calendarHistory:annual()},"2026").totals.result,510000);
   eq(frontend.includes("Uafklarede bankbevægelser (netto)"),true);eq(frontend.includes("syncMobileNavViewport"),false);
  });
@@ -271,7 +271,7 @@ function runAccountingRegression(backend,frontend){
   const wrong=y(annual(cr,blocks,cs,{...cb,bookedTotal:28901}));eq(wrong.bank.closing,null);eq(wrong.bank.calculatedClosing,null);
  });
  check("Annual and monthly cash balances use the v3 report, with classified subtotal labeled separately",()=>{
-  const fn=extract(frontend,"calendarYearData","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
+  const fn=extract(frontend,"calendarReports","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
   eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v2"}},"2026"),null);eq(get({calendarHistory:annual()},"2026").bank.closing,2880000);
   eq(frontend.includes('metric("Saldo",m.closing,"year-month-result")'),true);eq(frontend.includes('amount("yearResult",t?.result,true)'),false);
  });
@@ -285,6 +285,39 @@ function runAccountingRegression(backend,frontend){
   const r=calendarLib.calendarYearHistory(state,{rows,blocks:bs},{rows:[]},"2027-01-04",{links:new Map()},bank);
   eq(r.years.length,2);eq(r.years[0].from,"2026-12-01");eq(r.years[0].months.length,1);eq(r.years[0].totals.income,1000000);eq(r.years[0].totals.expense,200000);eq(r.years[0].bank.opening,100000);eq(r.years[0].bank.closing,600000);eq(r.years[0].bank.difference,0);
   eq(r.years[1].from,"2027-01-01");eq(r.years[1].months.length,1);eq(r.years[1].bank.opening,600000);eq(r.years[1].bank.closing,610000);eq(r.years[1].bank.difference,0);eq(JSON.stringify({state,rows,bs}),before);
+ });
+ check("New Year before the next sync preserves December including incurred spending and omits January",()=>{
+  const through="2026-12-30",month="2026-12-01";
+  const rows=[tx("dec-pay",month,-1000,{accountingClass:"extra-income"})];
+  const bs=[{month,requestedFrom:month,checkedThrough:through,skipped:0,unidentified:0}];
+  const pending={ref:"food",accountId:"pay",purchaseDate:through,amount:-12345};
+  const futureBill={ref:"insurance",accountId:"pay",booking:"2027-01-04",amount:-20000,purchaseDate:null};
+  const state={lastFetch:{to:through},pendingBankSnapshot:{date:through,futureComplete:true,futureBooked:[futureBill],accounts:[{accountId:"pay",ok:true,rows:[pending]}]}};
+  const bank={enabled:true,bookedTotal:1800,expectedCount:1,accounts:[{id:"pay",booked:{date:through,amount:1800}}]};
+  const run=today=>calendarLib.calendarYearHistory(state,{rows,blocks:bs},{rows:[]},today,{links:new Map()},bank);
+  const dec=run(through),jan=run("2027-01-01");
+  eq(jan.years.length,1);eq(jan.years[0].to,through);eq(jan.years[0].totals.expense,0);eq(jan.years[0].totals.spending,12345);
+  eq(jan.years[0].bank.opening,100000);eq(jan.years[0].bank.closing,187655);eq(jan.years[0].bank.difference,0);
+  eq(JSON.stringify(jan),JSON.stringify(dec));
+ });
+ check("January settlement keeps a December card purchase in December and books the January bill once",()=>{
+  const through="2027-01-04";
+  const rows=[tx("pay","2026-12-01",-1000,{accountingClass:"extra-income"}),tx("food","2027-01-02",123.45,{category:"Groceries",purchaseDate:"2026-12-30"}),tx("bill",through,200)];
+  const blocks=["2026-12-01","2027-01-01"].map(month=>({month,requestedFrom:month,checkedThrough:through,skipped:0,unidentified:0}));
+  const state={lastFetch:{to:through},agreements:[{kind:"expense",samples:[{key:"bill"}]}],pendingBankSnapshot:{date:through,futureComplete:true,futureBooked:[],accounts:[{accountId:"pay",ok:true,rows:[]}]}};
+  const bank={enabled:true,bookedTotal:1676.55,expectedCount:1,accounts:[{id:"pay",booked:{date:through,amount:1676.55}}]};
+  const [dec,jan]=calendarLib.calendarYearHistory(state,{rows,blocks},{rows:[]},through,{links:new Map()},bank).years;
+  eq(dec.totals.income,100000);eq(dec.totals.spending,12345);eq(dec.totals.expense,0);eq(dec.bank.closing,187655);
+  eq(jan.bank.opening,187655);eq(jan.totals.income,0);eq(jan.totals.spending,0);eq(jan.totals.expense,20000);
+  eq(jan.bank.closing,167655);eq(dec.bank.difference,0);eq(jan.bank.difference,0);
+ });
+ check("History year picker follows evidence, preserving zero and hiding years without bank data",()=>{
+  const fn=extract(frontend,"calendarReports","\nfunction calendarYearData"),years=new Function(fn+"\nreturn documentedYears;")();
+  const report={unit:"øre",basis:"calendar-booked-v4",years:[
+   {year:"2026",from:"2026-12-01",totals:{count:5}}, {year:"2027",from:"2027-01-01",totals:null,bank:{closing:null}}]};
+  eq(years({calendarHistory:report}).join(","),"2026");
+  report.years[1].totals={count:0,income:0};eq(years({calendarHistory:report}).join(","),"2027,2026");
+  eq(years({history:[{month:"2027-01-01"}]}).length,0);
  });
  check("Scheduled future debit and credit excluded; actual past purchase pending or future BOOK included once",()=>{
   const p={ref:"card-1",accountId:"pay",date:"2026-02-27",purchaseDate:"2026-02-27",booking:"2026-03-01",amount:-20000};
@@ -302,7 +335,7 @@ function runAccountingRegression(backend,frontend){
   const r=y(annual([...cr,tx("month-end-card","2026-02-01",125,{category:"Groceries",purchaseDate:"2026-01-31"})]));eq(r.months[0].totals.spending,312500);eq(r.months[1].totals.spending,0);eq(r.totals.spending,312500);eq(r.bank.difference,0);
  });
  check("History rejects previous API and hides future payment bridge and active salary periods",()=>{
-  const fn=extract(frontend,"calendarYearData","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
+  const fn=extract(frontend,"calendarReports","\nfunction yearMoney"),get=new Function(fn+"\nreturn calendarYearData;")();
   eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v3"}},"2026"),null);eq(frontend.includes('yearLine("Fremtidigt bogført (netto)"'),false);eq(frontend.includes('yearLine("Fremtidigt daterede bevægelser"'),false);eq(frontend.includes('h.bankBased&&!h.open&&h.from&&h.to&&h.from>=from&&h.to<=to'),true);
  });
  check("Settlement retains the verified purchase date only on exact stable reference, account and amount",()=>{

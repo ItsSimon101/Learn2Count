@@ -2100,9 +2100,12 @@ function historyPendingPurchases(state,archive,ledger,bank,date){
  return [...byRef.values()].filter(p=>!conflicts.has(p.id)&&!(p.source==="pending"&&(futureRefs.has(p.id)||futureCandidates.some(q=>q.accountId===p.accountId&&q.amount===p.amount&&Math.abs(Date.parse(q.booking||q.date)-Date.parse(p.date))<=7*86400000)))&&!booked.some(r=>r.accountId===p.accountId&&Number.isFinite(r.amount)&&-minor(r.amount)===p.amount&&Math.abs(Date.parse(r.date)-Date.parse(p.date))<=7*86400000));
 }
 function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingStart=HISTORY_REPORTING_START){
- const blocks=archive.blocks||[],excluded=excludedAccountIds(state),currentYear=Number(today.slice(0,4));
- const snapshot=calendarBankSnapshot(bank,today),asOf=snapshot?.date?.slice(0,4)===String(currentYear)?snapshot.date:today,endMonth=monthIndex(asOf);
+ const blocks=archive.blocks||[],excluded=excludedAccountIds(state);
  const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d+"T00:00:00Z").toISOString().slice(0,10)===d;
+ const snapshot=calendarBankSnapshot(bank,today),lastFetch=state.lastFetch?.to;
+ // The reporting clock follows the latest bank evidence, including across New Year.
+ const asOf=snapshot?.date||(validDate(lastFetch)&&lastFetch<=today?lastFetch:today);
+ const currentYear=Number(asOf.slice(0,4));
  const relevant=(archive.rows||[]).filter(r=>!excluded.has(r.accountId)&&validDate(r.date)&&r.date<=asOf);
  const availableMonths=[...blocks.map(b=>b.month).filter(validDate),...relevant.map(r=>monthAt(monthIndex(r.date)))].filter(m=>m>=monthAt(monthIndex(reportingStart))&&m<=asOf);
  const firstYear=Math.max(Number(reportingStart.slice(0,4)),availableMonths.length?Number(availableMonths.sort()[0].slice(0,4)):currentYear);
