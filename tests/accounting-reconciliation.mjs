@@ -16,6 +16,7 @@ function runAccountingRegression(backend,frontend){
  const chooseSavingsAccount=()=> "save";
  const periods=[{month:"2026-02-01",from:"2026-01-30",to:"2026-02-27",open:false,complete:true,total:10},{month:"2026-03-01",from:"2026-02-28",to:"2026-03-05",open:true,complete:true,total:20}];
  const historicalFns=[
+ extract(backend,"loanRepaymentClue","\nfunction ownerNameLabel"),
  extract(backend,"historicalBalanceAt","\nfunction historicalClosing"),
  extract(backend,"historicalClosing","\nfunction historicalReporting"),
  extract(backend,"historicalReporting","\nfunction historicalCash"),
@@ -82,6 +83,16 @@ function runAccountingRegression(backend,frontend){
   const extra={...archive,rows:[...archive.rows,{id:"saving",accountId:"save",date:"2026-03-02",amount:-5}]};
   const r=lib.historicalCash(state,extra,ledger,info,snap.date,analysis,bank);
   eq(r.periods[1].household.income,35);eq(r.periods[1].household.rawMovement,15);eq(r.periods[1].household.classificationDifference,0);eq(r.periods[1].householdReconciliationDifference,0);
+ });
+ check("Unidentified loan-related receipt remains provisional until classified",()=>{
+  const classify=lib.bookedClassifier(state,ledger,bank,analysis),p=lib.emptyBookedTotals();
+  const r={id:"receipt",accountId:"pay",amount:-100,description:"Billån"};
+  const q={id:"debit",accountId:"pay",amount:100,possibleInternal:true};
+  lib.applyBookedRow(p,r,classify(r,new Set()));
+  lib.applyBookedRow(p,q,classify(q,new Set()));
+  eq(p.uncertainCount,2);eq(p.uncertainMovement,0);eq(p.uncertainAbsolute,20000);
+  const known=lib.bookedClassifier({...state,financing:["receipt"]},ledger,bank,analysis);
+  eq(known(r,new Set()).bucket,"financing");
  });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
