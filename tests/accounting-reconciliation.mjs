@@ -35,6 +35,7 @@ function runAccountingRegression(backend,frontend){
  check("Fresh complete archive reconstructs previous closing",()=>{const r=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");eq(r.free,90);eq(r.estimated,true);eq(r.source,"reconstructed");});
  check("Stale calculated opening cannot override bank history",()=>{const r=lib.historicalCash(state,archive,ledger,info,snap.date,analysis,bank);eq(r.periods[0].closingBalance.free,90);eq(r.periods[1].openingBalance.free,90);eq(r.periods[1].closingBalance.free,100);});
  check("Budget opening uses fresh reconstruction, not stale estimate",()=>{const r=lib.accountingOpening(state,archive,bank,range,snap);eq(r.amount,9000);eq(r.source,"derived");});
+ check("Aggregate bank balance must equal its component accounts",()=>{eq(lib.historicalBalanceAt(state,archive,{...bank,bookedTotal:121},snap.date),null);});
  check("Unverified coverage fails closed",()=>{const bad={...archive,blocks:archive.blocks.slice(0,2)};eq(lib.historicalBalanceAt(state,bad,bank,"2026-02-27"),null);eq(lib.accountingOpening(state,bad,bank,range,snap).amount,null);});
  check("Duplicate identical transaction counts once",()=>{const dup={...archive,rows:[...archive.rows,archive.rows[1]]};eq(lib.historicalBalanceAt(state,dup,bank,"2026-02-27").free,90);});
  check("Conflicting duplicate cannot manufacture a closing",()=>{const dup={...archive,rows:[...archive.rows,{...archive.rows[1],amount:-31}]};eq(lib.historicalBalanceAt(state,dup,bank,"2026-02-27"),null);});
