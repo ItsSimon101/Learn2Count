@@ -1766,7 +1766,7 @@ function historicalBalanceAt(state,archive,bank,date){
  const accounts=bank?.accounts||[];
  if(!snapshot||!date||date>snapshot||!bank?.enabled||!Number.isFinite(bank.bookedTotal)||!accounts.length||accounts.length!==bank.expectedCount||!accounts.every(a=>a.booked?.date===snapshot&&Number.isFinite(a.booked.amount)))return null;
  const ids=new Set(accounts.map(a=>a.id));
- if(ids.size!==accounts.length)return null;
+ if(ids.size!==accounts.length||accounts.reduce((n,a)=>n+minor(a.booked.amount),0)!==minor(bank.bookedTotal))return null;
  const savingsId=chooseSavingsAccount(accounts,state.savingsAccountId,state.manualSavingsAccountId);
  const reserve=accounts.find(a=>a.id===savingsId);
  let balance=minor(bank.bookedTotal),saved=reserve?minor(reserve.booked.amount):null;
