@@ -133,6 +133,24 @@ function runAccountingRegression(backend,frontend){
   const result=render({id:"test",placement:{options}});
   for(const opt of options)eq(result.includes('value="'+opt.value+'"'),true);
  });
+ check("Historical snapshot timing explains future-booked movement without changing ordinary income",()=>{
+  const future={...state,pendingBankSnapshot:{date:snap.date,futureComplete:true,futureBooked:[{ref:"future",accountId:"pay",booking:"2026-03-06",amount:2000}]}};
+  const h=lib.historicalCash(future,archive,ledger,info,snap.date,analysis,bank).periods.at(-1);
+  eq(h.reconciliationDifference,0);eq(h.householdReconciliationDifference,0);eq(h.futurePaymentMovement,20);eq(h.income,30);eq(h.closingBalance.free,100);
+ });
+ check("Budget and Forbrug share one accounting calculation, with planning starting from the same funds",()=>{
+  const core=extract(backend,"accountingCore","\nfunction accountingBank");
+  const pending=extract(backend,"applyPendingBank","\nasync function collectBudget");
+  const lib=new Function(core+"\n"+pending+"\nreturn {accountingCore,applyPendingBank};")();
+  // Synthetic figures, including separate capital and gift receipts, all integer øre.
+  const a=lib.applyPendingBank(lib.accountingCore({opening:10000,booked:28000,available:28000,income:40000,expense:20000,savingsNet:-5000,savingsDeposited:0,savingsPlan:0,pendingExpense:3000,pendingIncome:0,bookedSpending:10000,otherMovement:1000}),{credits:0,debits:0,availableCredit:0,futureBooked:{credits:3000,debits:1000,count:2,complete:true}});
+  eq(a.income,40000);eq(a.current,25000);eq(a.calculated,25000);eq(a.provisionalDifference,0);
+  eq(a.spending,11000);eq(a.allowance-a.spending,a.current);
+  eq(backend.includes("basis.balance=accounting.current===null?null:accounting.current+accounting.pendingExpense+accounting.pendingSavings"),true);
+  eq(backend.includes("basis.spent=accounting.spending"),true);
+  eq(frontend.includes("accountingSummary(d.accounting,true)"),true);
+  eq(frontend.includes("accountingSummary(d.accounting)"),true);
+ });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
   eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
