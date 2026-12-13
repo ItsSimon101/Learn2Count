@@ -1490,7 +1490,7 @@ async function saveSyncedBudget(u:string,d:any,result:any){
  matchAccountingManuals(d.state,archive.rows.filter(r=>!excludedAccountIds(d.state).has(r.accountId)));rememberAccountingOpening(d.state,archive,bank);rememberAccountingSnapshot(d.state);
  try{
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u});const scoped=accountingScope(sharedScope(d.state,archive,ledger),d.state),info=cycleInfo(internalClean(scoped.state,{rows:[]}).state,result.to),month=info.currentMonth;
- if(month){const from=info.ready?info.periods.at(-1)?.from:month,dates=new Map(scoped.archive.rows.map(r=>[r.id,r.date])),plan=cycleResult(scoped.state,scoped.ledger,month,result.to,dates);if(from&&!(d.state.accountingPlans||[]).some(x=>x.month===month&&x.from===from)){const items=plan.rows.filter(r=>Number.isFinite(r.expected)).map(r=>({id:r.id,kind:r.kind,expected:minor(r.expected)}));for(const r of plan.manual.filter(x=>!x.matched&&Number.isFinite(x.amount)))items.push({id:"manual:"+r.id,kind:r.kind,expected:minor(r.amount)});d.state.accountingPlans=[...(d.state.accountingPlans||[]),{month,from,observedAt:new Date().toISOString(),items}].slice(-36);}if(from){const range={from,to:result.to},analysis=refundMatches(scoped.state,scoped.archive.rows,scoped.ledger),view=spendView(scoped.state,scoped.archive.rows,scoped.ledger,range,analysis),accounting=accountingPeriod(scoped.state,scoped.archive,scoped.ledger,info,range,bank,plan,view);d.state.accountingLastDifference=accounting?.difference??null;}}
+ if(month){const from=info.ready?info.periods.at(-1)?.from:month,dates=new Map(scoped.archive.rows.map(r=>[r.id,r.date])),plan=cycleResult(scoped.state,scoped.ledger,month,result.to,dates);if(from&&!(d.state.accountingPlans||[]).some(x=>x.month===month&&x.from===from)){const items=plan.rows.filter(r=>Number.isFinite(r.expected)).map(r=>({id:r.id,kind:r.kind,expected:minor(r.expected)}));for(const r of plan.manual.filter(x=>!x.matched&&Number.isFinite(x.amount)))items.push({id:"manual:"+r.id,kind:r.kind,expected:minor(r.amount)});d.state.accountingPlans=[...(d.state.accountingPlans||[]),{month,from,observedAt:new Date().toISOString(),items}].slice(-36);}if(from){const range={from,to:result.to},analysis=refundMatches(scoped.state,scoped.archive.rows,scoped.ledger),view=spendView(scoped.state,scoped.archive.rows,scoped.ledger,range,analysis),accounting=accountingPeriod(scoped.state,scoped.archive,scoped.ledger,info,range,bank,plan,view,analysis);d.state.accountingLastDifference=accounting?.difference??null;}}
  }catch{console.warn("Accounting plan metadata unavailable; bank archive retained");}
  const batch=built.map(x=>({month:x.month,state:seal(x.block)}));
  if(!batch.length||!await rpc("l2c_sync_put",{p_owner:u,p_revision:d.revision,p_state:seal(d.state),p_auto:d.auto,p_months:batch}))throw new SafeError(409,"Budget og forbrug kunne ikke gemmes samlet. Synkronisér igen.");
@@ -1859,7 +1859,7 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
  for(const r of archive.rows||[]){
   const period=periods.find(p=>r.date>=p.from&&r.date<=p.to);if(!period)continue;
   const p=rowsByPeriod.get(period.month);
-  if(!r.id||!Number.isFinite(r.amount)){p.complete=false;continue;}
+  if(!r.id||!Number.isFinite(r.amount)||r.accountingManual){p.complete=false;continue;}
   const identity=JSON.stringify([r.date,r.accountId,minor(r.amount)]);
   if(seen.has(r.id)){if(seen.get(r.id)!==identity)p.complete=false;continue;}seen.set(r.id,identity);
   applyBookedRow(p,r,classify(r,countedByPeriod.get(period.month)));
