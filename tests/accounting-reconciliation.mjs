@@ -94,6 +94,12 @@ function runAccountingRegression(backend,frontend){
   const known=lib.bookedClassifier({...state,financing:["receipt"]},ledger,bank,analysis);
   eq(known(r,new Set()).bucket,"financing");
  });
+ check("Legacy cached cash balance cannot override current bank evidence",()=>{
+  const text=extract(backend,"cashBudget","\nasync function seedCashBaseline");
+  const calculate=new Function("cashInputs",text+"\nreturn cashBudget;")(()=>({movement:5000,tx:[],complete:true,accounts:"pay"}));
+  const result=calculate({bankBalances:{sessionTag:"session"},cashBaseline:{opening:-1000,sessionTag:"session",accounts:"pay",from:"2026-01-01",through:"2026-01-10",complete:true,fetchedAt:"old",entries:[]} },[],{from:"2026-01-01",to:"2026-01-20"},{bookedTotal:100,fetchedAt:"new"},[],{rows:[],manual:[]},null,null);
+  eq(result.actual,100);eq(result.opening,50);eq(result.forecast,100);eq(result.priorEstimateDifference,60);eq(result.independent,false);
+ });
  check("Per-account reconstructed balances add up exactly",()=>{
   const b=lib.historicalBalanceAt(state,archive,bank,"2026-02-27");
   eq(b.accounts.reduce((n,a)=>n+minor(a.amount),0),minor(b.booked));
