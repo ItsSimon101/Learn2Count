@@ -1212,6 +1212,8 @@ function autoSingleExpenseLedger(state,archive,ledger,info,minor,monthAt,monthIn
  const internal=internalKeySet(state),financing=financingKeys(state),excluded=new Set(state.excludedAccountIds||[]),keep=state.autoSingleExpenseKeep||{};
  const rows=[],threshold=minor(financeSettings(state).singleExpenseThreshold);
  for(const r of archive.rows||[]){
+  const forced=state.rawForcedSingles?.[r.id];
+  if(forced&&!claimed.has(r.id)&&r.amount>0&&privatePurchaseMask(state,r.id)===null){const p=info.ready?cyclePeriod(info,r.date):null;if(!info.ready||p){rows.push({id:"auto-single:"+r.id,fingerprint:r.id,month:p?.month||monthAt(monthIndex(r.date)),bookingDate:r.date,name:forced,kind:"expense",amount:minor(r.amount)/100,confirmed:true,recurring:false,fromSpending:true,autoSingleExpense:true});claimed.add(r.id);}continue;}
   if(r.accountingManual||r.accountingClass||!r.id||claimed.has(r.id)||!Number.isFinite(r.amount)||minor(r.amount)<threshold||!r.accountId||excluded.has(r.accountId)||r.sharedBoundary||r.internalExact||r.targetAccountId||r.pairedAccountId||r.transfer||r.possibleInternal||internal.has(r.id)||financing.has(r.id)||r.refund||privatePurchaseMask(state,r.id)!==null||keep[r.id]===true)continue;
   const category=(state.spendOverrides||{})[r.id]||(state.spendRules||{})[r.merchantId]||r.category;
   if(!category||category==="Dagligvarer"||category==="Ikke forbrug")continue;
@@ -2278,7 +2280,7 @@ function accountingScope(scope,original){
   return {...r,originalContribution:!!r.sharedBoundary,sharedBoundary:false,privateSourceId:null,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,accountingClass:cl.kind,accountingLabel:cl.name||null};
  }),...manualRows];
  const state={...scope.state,agreements:(scope.state.agreements||[]).map(a=>({...a,samples:(a.samples||[]).filter(r=>!active.has(r.key))})),suggestions:(scope.state.suggestions||[]).filter(a=>!(a.samples||[]).some(r=>active.has(r.key))),internalTransferKeys:(scope.state.internalTransferKeys||[]).filter(k=>!active.has(k))};
- return {...scope,state,archive:{...scope.archive,rows}};
+ return applyRawRoutes({...scope,state,archive:{...scope.archive,rows}},original,ids,saving);
 }
 function accountingEditableEntries(state,archive,ledger,range,bank){
  if(!range)return [];
@@ -2312,6 +2314,7 @@ async function accountingEdit(u,d,input,conn){
   if(kind==="default")delete next[row.id];
   else next[row.id]={kind,name:typeof input.name==="string"&&input.name.trim()?input.name.trim().slice(0,100):null};
   d.state.accountingClasses=next;
+  if(d.state.rawRoutes?.[row.id])delete d.state.rawRoutes[row.id];
  }else if(action==="budget_cash_manual_add"){
   if(input.confirm!==true||!ids.has(input.accountId)||input.accountId===snap.saving||!Number.isSafeInteger(input.amount)||!input.amount||Math.abs(input.amount)>1000000000||typeof input.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(input.date)||!Number.isFinite(Date.parse(input.date))||new Date(input.date+"T00:00:00Z").toISOString().slice(0,10)!==input.date||input.date>snap.date||input.date<monthAt(monthIndex(today)-23)||typeof input.name!=="string"||!input.name.trim())throw new SafeError(400,"Vælg konto, bogføringsdato, tekst og et gyldigt beløb. Bekræft, at posten allerede står i banken.");
   const e={id:hash("accounting-manual:"+randomBytes(32).toString("hex")),date:input.date,amount:input.amount,accountId:input.accountId,name:input.name.trim().slice(0,100),createdAt:new Date().toISOString(),matched:null};
@@ -2637,11 +2640,12 @@ async function budgetAction(u:string,input:any){
    const d=await budgetRead(u),today=budgetToday(),archive=await archiveAnalysis(u,d.state,monthAt(monthIndex(today)-23),today);
    const rawLedger=await rpc("l2c_budget_ledger",{p_owner:u});
    rememberInternal(d.state,archive.rows);
-   const scope=sharedScope(d.state,archive,rawLedger),info=cycleInfo(internalClean(scope.state,{rows:[]}).state,today);
+   const scope=accountingScope(sharedScope(d.state,archive,rawLedger),d.state),info=cycleInfo(internalClean(scope.state,{rows:[]}).state,today);
    const derived=autoSingleExpenseLedger(scope.state,scope.archive,scope.ledger,info,minor,monthAt,monthIndex,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,hash,budgetText);
    const row=derived.rows.find(r=>r.id===input.id&&r.autoSingleExpense);
    if(!row)throw new SafeError(404,"Udgiften findes ikke længere.");
    d.state.autoSingleExpenseKeep={...(d.state.autoSingleExpenseKeep||{}),[row.fingerprint]:true};
+   if(d.state.rawRoutes?.[row.fingerprint]?.kind==="single"){delete d.state.rawRoutes[row.fingerprint];d.state.accountingClasses={...(d.state.accountingClasses||{}),[row.fingerprint]:{kind:"spending",name:null}};}
    await budgetSave(u,d);
    return await unifiedView(u,d,input.month,!!conn.connected);
   }
@@ -2804,6 +2808,55 @@ async function rawBankAccount(a,ah,state,hiddenRows,from,today){
  return {balances,groups};
 }
 // Raw statements keep bank fields unchanged. Placement is an overlay from the existing ledger.
+// Per-transaction routing. Bank values are immutable, and routing never inserts a cash movement.
+function rawRouteTargets(state,agreements,amount){
+ return (agreements||[]).filter(a=>a.active&&a.id!==state.cycle?.salaryId&&a.kind!=="savings"&&(a.method==="net"||a.kind==="income"&&amount>0||a.kind==="expense"&&amount<0)&&!(a.samples||[]).some(s=>privatePurchaseMask(state,s.key)!==null)).map(a=>({value:"agreement:"+a.id,label:(a.method==="net"?"Personligt bidrag":a.kind==="income"?"Fast indtægt":"Fast udgift")+" · "+(state.netSourceNames?.[a.id]||a.name),id:a.id}));
+}
+function rawRouteOptions(state,agreements,amount){
+ const opts=[{value:"default",label:"Automatisk placering"}];
+ if(amount>0)opts.push({value:"extra-income",label:"Engangsindtægt"});
+ if(amount<0){opts.push({value:"single",label:"Enkeltudgift"},{value:"nonspending",label:"Ikke forbrug"});for(const cat of spendCategories.filter(c=>c!=="Ikke forbrug"))opts.push({value:"category:"+cat,label:"Forbrug · "+cat});}
+ return [...opts,...rawRouteTargets(state,agreements,amount)];
+}
+function rawRouteLabel(state,id,agreements){
+ const p=state.rawRoutes?.[id];if(!p)return null;
+ if(p.kind==="agreement"){const a=agreements.find(a=>a.id===p.target);return a?(a.method==="net"?"Personligt bidrag":a.kind==="income"?"Fast indtægt":"Fast udgift")+" · "+(state.netSourceNames?.[a.id]||a.name):"Valgt aftale findes ikke længere";}
+ if(p.kind==="single")return "Enkeltudgift"+(p.name?" · "+p.name:"");
+ if(p.kind==="nonspending")return "Ikke forbrug";
+ return null;
+}
+function applyRawRoutes(scope,original,ids,saving){
+ const routes=original.rawRoutes||{},source=scope.archive.rows||[],ledger=scope.ledger||{rows:[]},ss=scope.state;
+ const agreements=(ss.agreements||[]).map(a=>({...a,samples:[...(a.samples||[])]}));
+ const locked=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint)),fin=financingKeys(ss);
+ const applied=new Set(),spendOverrides={...(ss.spendOverrides||{})},force={};
+ const rows=source.map(r=>{
+  const p=routes[r.id];if(!p||!ids.has(r.accountId)||r.accountId===saving||locked.has(r.id)||fin.has(r.id)||r.refund||privatePurchaseMask(original,r.id)!==null||accountingTransferTarget(r,ids)||r.accountingManual||!Number.isFinite(r.amount)||!r.amount||agreements.some(a=>a.id===original.cycle?.salaryId&&a.samples.some(s=>s.key===r.id)))return r;
+  const target=p.kind==="agreement"?agreements.find(a=>a.id===p.target&&a.active&&a.id!==original.cycle?.salaryId&&a.kind!=="savings"&&(a.method==="net"||a.kind==="income"&&r.amount<0||a.kind==="expense"&&r.amount>0)):null;
+  if(p.kind==="agreement"&&!target||["single","nonspending"].includes(p.kind)&&r.amount<=0||!["agreement","single","nonspending"].includes(p.kind))return r;
+  // Remove only this receipt from its former agreement. All other samples remain unchanged.
+  for(const a of agreements)a.samples=a.samples.filter(s=>s.key!==r.id);
+  if(target){target.samples.push({key:r.id,date:r.date,accountId:r.accountId,amount:target.method==="net"?-r.amount:Math.abs(r.amount),sourceKey:target.method==="net"?(target.netGroups?.[0]||null):undefined,bankText:r.description||r.merchant,textSource:"text",textTruncated:false});target.samples.sort((a,b)=>a.date.localeCompare(b.date));}
+  if(p.kind==="single")force[r.id]=p.name||r.merchant||"Enkeltudgift";
+  if(p.kind==="nonspending")spendOverrides[r.id]="Ikke forbrug";
+  applied.add(r.id);
+  return {...r,sharedBoundary:target?.method==="net",privateSourceId:null,transfer:false,possibleInternal:false,internalExact:false,externalExact:true,targetAccountId:null,pairedAccountId:null,accountingClass:null,rawRoute:p.kind};
+ });
+ return {...scope,state:{...ss,agreements,spendOverrides,rawForcedSingles:force,internalTransferKeys:(ss.internalTransferKeys||[]).filter(k=>!applied.has(k)),suggestions:(ss.suggestions||[]).filter(a=>!(a.samples||[]).some(r=>applied.has(r.key)))},archive:{...scope.archive,rows}};
+}
+function saveRawRoute(state,input,options){
+ const v=input.kind==="category"?"category:"+input.category:input.kind;
+ if(!options.some(o=>o.value===v))throw new SafeError(400,"Denne placering kan ikke vælges for posteringen.");
+ const routes={...(state.rawRoutes||{})},classes={...(state.accountingClasses||{})},overrides={...(state.spendOverrides||{})},keep={...(state.autoSingleExpenseKeep||{})};
+ delete routes[input.id];delete classes[input.id];delete overrides[input.id];delete keep[input.id];
+ const name=typeof input.name==="string"&&input.name.trim()?input.name.trim().slice(0,100):null;
+ if(v==="extra-income")classes[input.id]={kind:"extra-income",name};
+ else if(v.startsWith("category:")){classes[input.id]={kind:"spending",name:null};overrides[input.id]=v.slice(9);keep[input.id]=true;}
+ else if(v==="single"||v==="nonspending")routes[input.id]={kind:v,name};
+ else if(v.startsWith("agreement:"))routes[input.id]={kind:"agreement",target:v.slice(10)};
+ state.rawRoutes=routes;state.accountingClasses=classes;state.spendOverrides=overrides;state.autoSingleExpenseKeep=keep;
+}
+
 function rawPlacement(state,scope,range,bank){
  const rows=scope.archive.rows||[],ledger=scope.ledger||{rows:[]},ss=scope.state;
  const ids=new Set((bank.accounts||[]).map(a=>a.id)),saving=chooseSavingsAccount(bank.accounts||[],state.savingsAccountId,state.manualSavingsAccountId);
@@ -2813,24 +2866,24 @@ function rawPlacement(state,scope,range,bank){
  for(const r of rows){
   if(!ids.has(r.accountId)||r.date<range.from||r.date>range.to||privatePurchaseMask(state,r.id)!==null)continue;
   const a=fixed.get(r.id),cl=state.accountingClasses?.[r.id],internal=accountingTransferTarget(r,ids);
-  const locked=r.accountId===saving||!!internal||fin.has(r.id)||receipts.has(r.id)||!!r.refund||!!(a&&a.method!=="net"&&!cl);
+  const locked=r.accountId===saving||!!internal||fin.has(r.id)||receipts.has(r.id)||!!r.refund||a?.id===state.cycle?.salaryId&&!!a;
   const category=state.spendOverrides?.[r.id]||state.spendRules?.[r.merchantId]||r.category||"Øvrigt";
   const label=r.accountId===saving?"Opsparing":internal?"Intern overførsel":fin.has(r.id)?"Finansiering":receipts.has(r.id)?"Budgetpost":cl?.kind==="extra-income"?"Engangsindtægt"+(cl.name?" · "+cl.name:""):cl?.kind==="spending"?"Forbrug · "+category:a?a.name:r.sharedBoundary?"Personligt bidrag":r.refund?"Refusion":r.amount<0?"Øvrige indtægter":category==="Ikke forbrug"?"Ikke forbrug":"Forbrug · "+category;
   const cash=!locked&&state.spendingEnabled&&((r.amount<0&&!r.refund)||(r.amount>0&&(r.sharedBoundary||a?.method==="net"||cl?.kind==="spending")));
   const spend=!locked&&state.spendingEnabled&&r.amount>0&&(!r.sharedBoundary&&!a||cl?.kind==="spending");
-  map.set(r.id,{label,cash:cash?{kind:r.amount<0?"extra-income":"spending",current:cl?.kind||"default",name:cl?.name||null}:null,category:spend?category:null});
+  map.set(r.id,{label:rawRouteLabel(state,r.id,ss.agreements||[])||label,options:!locked&&state.spendingEnabled?rawRouteOptions(state,ss.agreements,-minor(r.amount)):[],cash:cash?{kind:r.amount<0?"extra-income":"spending",current:cl?.kind||"default",name:cl?.name||null}:null,category:spend?category:null});
  }
  return map;
 }
 // Allow a user to tag a real bank row before it enters the booked archive.
-function rawWaitingPlacement(state,r,isSavings,from,today,blocked){
+function rawWaitingPlacement(state,r,isSavings,from,today,blocked,agreements=[]){
  if(!state.spendingEnabled||isSavings||r.hidden||!r.id||blocked.has(r.id)||!["BOOK","PDNG"].includes(r.status)||r.currency!=="DKK"||!Number.isSafeInteger(r.amount)||!r.amount)return null;
  const date=r.booking||r.transaction||r.value;
  if(date&&date<from)return null;
  if(r.status==="PDNG"&&date&&date>today&&r.transaction&&r.transaction<from)return null;
  const cl=state.accountingClasses?.[r.id],cat=state.spendOverrides?.[r.id];
  const label=r.amount>0?(cl?.kind==="extra-income"?"Engangsindtægt"+(cl.name?" · "+cl.name:""):"Ikke fordelt endnu"):(cat?cat==="Ikke forbrug"?cat:"Forbrug · "+cat:"Ikke fordelt endnu");
- return {label,waiting:true,cash:r.amount>0?{kind:"extra-income",current:cl?.kind||"default",name:cl?.name||null}:null,category:r.amount<0?cat||"":null};
+ return {label:rawRouteLabel(state,r.id,agreements)||label,options:rawRouteOptions(state,agreements,r.amount),waiting:true,cash:r.amount>0?{kind:"extra-income",current:cl?.kind||"default",name:cl?.name||null}:null,category:r.amount<0?cat||"":null};
 }
 function rawWaitingBlocked(state,archived,ledger){
  return new Set([...archived.map(r=>r.id),...(ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint),...(state.agreements||[]).flatMap(a=>(a.samples||[]).map(r=>r.key)),...financingKeys(state)]);
@@ -2860,20 +2913,13 @@ async function rawAssignAction(u,input){
   // Validate against a fresh, owner-authenticated bank response, not client amounts.
   const live=await rawBankAction(u),matches=live.accounts.flatMap(a=>a.groups.flatMap(g=>g.rows)).filter(r=>r.id===input.id&&r.placement?.waiting);
   if(!matches.length||matches.some(r=>r.amount!==matches[0].amount||r.currency!==matches[0].currency))throw new SafeError(409,"Posteringen kunne ikke identificeres sikkert. Hent rådata igen.");
-  saveRawWaitingChoice(state,input,matches[0].placement);
+  saveRawRoute(state,input,matches[0].placement.options||[]);
   await budgetSave(u,d);
   const pending=state.pendingBankSnapshot,found=pending?.date===state.lastFetch?.to&&([...(pending?.futureBooked||[]),...(pending?.accounts||[]).filter(a=>a.ok).flatMap(a=>a.rows||[])].some(r=>r.ref===input.id));
   return {ok:true,waiting:true,needsSync:!found};
  }
- if(input.kind==="category"){
-  if(row.category===null||!spendCategories.includes(input.category)||input.category==="Ikke forbrug"&&state.accountingClasses?.[input.id]?.kind==="spending")throw new SafeError(400,"Kategorien kan ikke ændres for denne postering.");
-  state.spendOverrides={...(state.spendOverrides||{}),[input.id]:input.category};
-  await budgetSave(u,d);
- }else{
-  if(!row.cash||!["default",row.cash.kind].includes(input.kind))throw new SafeError(400,"Placeringen kan ikke ændres for denne postering.");
-  // Reuse the established validation and classification rules, not a second ledger.
-  await accountingEdit(u,d,{action:"budget_cash_classify",id:input.id,kind:input.kind,name:input.name,month:info.currentMonth},conn);
- }
+ saveRawRoute(state,input,row.options||[]);
+ await budgetSave(u,d);
  return {ok:true};
 }
 
@@ -2895,7 +2941,7 @@ async function rawBankAction(u){
  const accounts=await Promise.all(selected.map(async (x,i)=>({name:"Konto "+(i+1),isSavings:x.id===saving,...await rawBankAccount(x.a,x.ah,state,hiddenRows,from,today)})));
  const ledger=await rpc("l2c_budget_ledger",{p_owner:u}),scope=sharedScope(state,{rows:archived},ledger),bank={accounts:selected};
  const placement=rawPlacement(state,scope,{from,to:today},bank),blocked=rawWaitingBlocked(state,archived,ledger);
- for(const a of accounts)for(const g of a.groups||[])for(const r of g.rows||[])if(r.id&&!r.hidden){r.placement=placement.get(r.id)||rawWaitingPlacement(state,r,a.isSavings,from,today,blocked);}
+ for(const a of accounts)for(const g of a.groups||[])for(const r of g.rows||[])if(r.id&&!r.hidden){r.placement=placement.get(r.id)||rawWaitingPlacement(state,r,a.isSavings,from,today,blocked,scope.state.agreements);}
  return {from,to:today,checkedAt:new Date().toISOString(),unidentified,accounts,categories:spendCategories};
 }
 
