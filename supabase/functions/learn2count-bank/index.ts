@@ -1805,7 +1805,7 @@ function historicalReporting(income,expense,savings,spending,rawMovement,adjustm
 
 // One booked classification policy for both Budget and History. Pending plans,
  // authorisations, and forecasts are deliberately applied outside this function.
-function bookedClassifier(state,ledger,bank,analysis){
+function bookedClassifier(state,ledger,bank,analysis,scope="payments"){
  const fin=financingKeys(state),internal=internalKeySet(state),fixed=new Map(),manual=new Map();
  for(const a of state.agreements||[])for(const r of a.samples||[])if(!fin.has(r.key))fixed.set(r.key,a.method==="net"?"income":a.kind);
  for(const r of ledger.rows||[])if(r.confirmed&&r.fingerprint&&!fin.has(r.fingerprint))manual.set(r.fingerprint,r);
@@ -1814,9 +1814,9 @@ function bookedClassifier(state,ledger,bank,analysis){
  return (r,counted)=>{
   const n=-minor(r.amount),m=manual.get(r.id),kind=m?.fromSpending?m.kind:fixed.get(r.id)||m?.kind;
   const target=accountingTransferTarget(r,ids);
-  if(saving&&r.accountId===saving)return {bucket:"protected"};
+  if(scope==="payments"&&saving&&r.accountId===saving)return {bucket:"protected"};
   if(fin.has(r.id))return {bucket:"financing"};
-  if(saving&&target===saving)return {bucket:"savings",internal:true};
+  if(scope==="payments"&&saving&&target===saving)return {bucket:"savings",internal:true};
   if(target||!ids.size&&(internal.has(r.id)||r.transfer||r.possibleInternal))return {bucket:"internal"};
   if(r.accountingClass==="extra-income")return {bucket:"income",other:true};
   if(r.accountingClass==="spending")return {bucket:"spending"};
@@ -1853,8 +1853,11 @@ function emptyBookedTotals(){
 function historicalCash(state,archive,ledger,info,today,analysis,bank){
  const periods=periodSpendingHistory(state,archive,ledger,info,today,analysis,true);
  const classify=bookedClassifier(state,ledger,bank,analysis);
+ // The household-wide ledger is independent of the current savings designation.
+ // It is retained alongside the payment-account view rather than replacing it.
+ const classifyHousehold=bookedClassifier(state,ledger,bank,analysis,"household");
  const countedByPeriod=new Map(periods.map(p=>[p.month,new Set(p.countedIds||[])]));
- const rowsByPeriod=new Map(periods.map(p=>[p.month,{...p,...emptyBookedTotals()}]));
+ const rowsByPeriod=new Map(periods.map(p=>[p.month,{...p,...emptyBookedTotals(),household:emptyBookedTotals()}]));
  const seen=new Map();
  for(const r of archive.rows||[]){
   const period=periods.find(p=>r.date>=p.from&&r.date<=p.to);if(!period)continue;
@@ -1862,13 +1865,16 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
   if(!r.id||!Number.isFinite(r.amount)||r.accountingManual){p.complete=false;continue;}
   const identity=JSON.stringify([r.date,r.accountId,minor(r.amount)]);
   if(seen.has(r.id)){if(seen.get(r.id)!==identity)p.complete=false;continue;}seen.set(r.id,identity);
-  applyBookedRow(p,r,classify(r,countedByPeriod.get(period.month)));
+  const counted=countedByPeriod.get(period.month);
+  applyBookedRow(p,r,classify(r,counted));
+  applyBookedRow(p.household,r,classifyHousehold(r,counted));
  }
  const currentIds=new Set((bank?.accounts||[]).map(a=>a.id));
  const cashRows=[...rowsByPeriod.values()].map(p=>{
   const adjustments=reportingAdjustments(state).filter(a=>a.date>=p.from&&a.date<=p.to);
   const financial=actualPeriodAmounts(p,adjustments,minor,historicalReporting);
-  return {month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,...financial,expense:p.expense/100,fixedExpense:p.fixedExpense/100,savings:p.savings/100,savingsIn:p.savingsIn/100,savingsOut:p.savingsOut/100,protectedMovement:p.protectedMovement/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,rawMovement:p.rawMovement/100,internalMovement:(p.internalMovement+p.savingsTransferMovement)/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,paymentMovement:(p.rawMovement-p.protectedMovement)/100,uncertainCount:p.uncertainCount,uncertainMovement:p.uncertainMovement/100};
+  const h=p.household,household={income:h.income/100,expense:h.expense/100,spending:h.spending/100,savings:h.savings/100,internalMovement:h.internalMovement/100,financingMovement:h.financingMovement/100,rawMovement:h.rawMovement/100,uncertainCount:h.uncertainCount,classificationDifference:(h.rawMovement-(h.income-h.expense-h.spending-h.savings+h.internalMovement+h.financingMovement))/100};
+  return {household,month:p.month,from:p.from,to:p.to,open:p.open,complete:p.complete,count:p.count,reportingAdjustments:adjustments,...financial,expense:p.expense/100,fixedExpense:p.fixedExpense/100,savings:p.savings/100,savingsIn:p.savingsIn/100,savingsOut:p.savingsOut/100,protectedMovement:p.protectedMovement/100,otherCredits:p.otherCredits/100,otherDebits:p.otherDebits/100,rawMovement:p.rawMovement/100,internalMovement:(p.internalMovement+p.savingsTransferMovement)/100,financingMovement:p.financingMovement/100,refundTiming:p.refundTiming/100,paymentMovement:(p.rawMovement-p.protectedMovement)/100,uncertainCount:p.uncertainCount,uncertainMovement:p.uncertainMovement/100};
  });
  const snapshot=state.lastFetch?.to||null;
  const usable=bank?.enabled&&bank.bookedTotal!==null&&Number.isFinite(bank.bookedTotal)&&snapshot&&bank.accounts?.length===bank.expectedCount&&bank.accounts.every(a=>a.booked?.date===snapshot);
@@ -1891,7 +1897,8 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
   const derived=historicalClosing(state,archive,bank,p,today);
   const closingBalance=p.open?derived:balanceFor(p.to,derived);
   const reconciliationDifference=Number.isFinite(openingBalance?.free)&&Number.isFinite(closingBalance?.free)?(minor(closingBalance.free)-minor(openingBalance.free)-minor(p.paymentMovement))/100:null;
-  return {...p,openingBalance,closingBalance,reconciliationDifference};
+  const householdReconciliationDifference=Number.isFinite(openingBalance?.booked)&&Number.isFinite(closingBalance?.booked)?(minor(closingBalance.booked)-minor(openingBalance.booked)-minor(p.rawMovement))/100:null;
+  return {...p,openingBalance,closingBalance,reconciliationDifference,householdReconciliationDifference};
  });
  return {periods:withBalances,balance:current?.booked??null,freeBalance:current?.free??null,asOf:current?.date??null,from:first?.from||null,to:last?.to||null,opening:usable&&contiguous?(minor(bank.bookedTotal)-movement)/100:null,openingVerified:false};
 }
