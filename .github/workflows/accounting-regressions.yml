@@ -1,0 +1,25 @@
+name: Accounting regression checks
+on:
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'supabase/functions/learn2count-bank/**'
+      - 'tests/accounting-reconciliation.mjs'
+      - '.github/workflows/accounting-regressions.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'supabase/functions/learn2count-bank/**'
+      - 'tests/accounting-reconciliation.mjs'
+      - '.github/workflows/accounting-regressions.yml'
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node tests/accounting-reconciliation.mjs
