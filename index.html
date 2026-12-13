@@ -144,7 +144,7 @@ h2{font-size:19px;letter-spacing:-.02em;line-height:1.35}
 @media(max-width:390px){.brand{font-size:17px;gap:6px}.top .actions{gap:3px}.logo{width:30px;height:30px}.top .actions button{padding:7px}.budget-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.budget-kpis>div:last-child{grid-column:1/-1}.nav button{font-size:12px}.summary.annual .history-current .value{font-size:18px}.evidence-row{font-size:13px}#planning .plan-insights{grid-template-columns:1fr}#planning .plan-insights>div:nth-child(even){padding-left:0}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
-.raw-account{margin-bottom:14px}.raw-balances{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:12px 0}.raw-balance .label{font-size:12px;color:var(--muted)}.raw-balance strong{font-size:clamp(18px,3vw,26px);font-variant-numeric:tabular-nums;display:block;margin-top:3px}.raw-bank-list{display:grid;gap:0}.raw-bank-row{padding:10px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}.raw-bank-row:last-child{border-bottom:0}.raw-bank-row strong{font-variant-numeric:tabular-nums;white-space:nowrap}.raw-bank-row .raw-description{overflow-wrap:anywhere;white-space:pre-wrap}.raw-status-code{font-size:11px;padding:2px 6px;border:1px solid var(--line);border-radius:4px;display:inline-block;margin-left:5px;color:var(--muted)}.raw-bank-meta{font-size:12px;color:var(--muted);margin:2px 0;overflow-wrap:anywhere}.raw-search{margin:0 0 15px}.raw-bank-row[hidden]{display:none}
+.raw-account{margin-bottom:14px}.raw-balances{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:12px 0}.raw-balance .label{font-size:12px;color:var(--muted)}.raw-balance strong{font-size:clamp(18px,3vw,26px);font-variant-numeric:tabular-nums;display:block;margin-top:3px}.raw-bank-list{display:grid;gap:0}.raw-bank-row{padding:10px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}.raw-bank-row:last-child{border-bottom:0}.raw-bank-row strong{font-variant-numeric:tabular-nums;white-space:nowrap}.raw-bank-row .raw-description{overflow-wrap:anywhere;white-space:pre-wrap}.raw-status-code{font-size:11px;padding:2px 6px;border:1px solid var(--line);border-radius:4px;display:inline-block;margin-left:5px;color:var(--muted)}.raw-bank-meta{font-size:12px;color:var(--muted);margin:2px 0;overflow-wrap:anywhere}.raw-search{margin:0 0 15px}.raw-bank-row[hidden]{display:none}.raw-placement{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-top:3px}.raw-placement details{min-width:0}.raw-placement summary{cursor:pointer;color:var(--accent)}.raw-assign-controls{display:flex;gap:5px;flex-wrap:wrap;max-width:100%;margin:5px 0}.raw-assign-controls select{max-width:100%;font-size:12px;padding:5px}.raw-assign-controls button{font-size:12px;padding:5px 9px}
 </style><style id="electricityStyles">
 #electricityShortcut{display:grid;place-items:center;min-width:36px;min-height:40px;padding:7px;color:var(--muted)}
 #electricityShortcut svg{width:19px;height:19px}
@@ -230,12 +230,43 @@ function clearRawBank(){
 const rawDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)?d.split("-").reverse().join("."):"—";
 const rawMoney=(n,c="DKK")=>Number.isSafeInteger(n)?money(n)+(c&&c!=="DKK"?" "+c:""):"—";
 const rawStatusLabel=s=>({BOOK:"Bogført",PDNG:"Foreløbig",HOLD:"Reserveret",SCHD:"Planlagt",CNCL:"Annulleret",RJCT:"Afvist",OTHR:"Øvrig status"}[s]||"Ukendt status");
+function rawPlacementHtml(r){
+ if(r.hidden||!r.id)return "";
+ const p=r.placement;
+ if(!p)return '<div class="raw-bank-meta">Tilhører: afventer import</div>';
+ const opts=[];
+ if(p.cash){
+  if(p.cash.current!=="default")opts.push(["default","Gendan automatisk placering"]);
+  if(p.cash.kind==="extra-income")opts.push(["extra-income","Engangsindtægt"]);
+  if(p.cash.kind==="spending"&&p.cash.current!=="spending")opts.push(["spending","Registrér som forbrug"]);
+ }
+ if(p.category!==null&&p.category!==undefined)for(const cat of rawData?.categories||[])if(cat!==p.category&&!(cat==="Ikke forbrug"&&p.cash?.current==="spending"))opts.push(["category:"+cat,cat==="Ikke forbrug"?cat:"Forbrug · "+cat]);
+ return '<div class="raw-placement"><span class="raw-bank-meta">Tilhører: '+safe(p.label)+'</span>'+(opts.length?'<details><summary class="raw-bank-meta">Ændr</summary><div class="raw-assign-controls"><select aria-label="Placering" data-raw-choice><option value="">Vælg placering</option>'+opts.map(([v,l])=>'<option value="'+safe(v)+'">'+safe(l)+'</option>').join("")+'</select><button type="button" data-raw-assign="'+safe(r.id)+'">Gem</button></div></details>':"")+'</div>';
+}
+async function rawAssignClick(b){
+ if(!user||rawBusy||!rawData)return;
+ const v=b.closest(".raw-assign-controls")?.querySelector("[data-raw-choice]")?.value;
+ if(!v)return;
+ const id=b.dataset.rawAssign,category=v.startsWith("category:")?v.slice(9):null,kind=category?"category":v;
+ let name=null;
+ if(kind==="extra-income"){name=window.prompt("Navn på engangsindtægten","Gave");if(name===null)return;}
+ const uid=user.id,g=rawGeneration;
+ rawBusy=true;b.disabled=true;$("rawRefresh").disabled=true;$("rawStatus").textContent="Gemmer placering…";
+ try{
+  await bankCall("raw_bank_assign",{id,kind,category,name});
+  if(user?.id!==uid)return;
+  budgetData=null;spendData=null;
+  if(g!==rawGeneration||page!=="rawdata")return;
+  rawBusy=false;await openRawBank();
+ }catch(e){if(user?.id===uid&&g===rawGeneration&&page==="rawdata")$("rawStatus").textContent=e.message||"Kunne ikke gemme placeringen.";}
+ finally{if(user?.id===uid&&g===rawGeneration){rawBusy=false;b.disabled=false;$("rawRefresh").disabled=false;}}
+}
 function rawBankRowHtml(r){
  const cls=r.amount===null||r.hidden?"muted":r.amount<0?"negative":"positive";
  const dates="Transaktionsdato: "+rawDate(r.transaction)+" · Bogføringsdato: "+rawDate(r.booking)+(r.value?" · Valør: "+rawDate(r.value):"");
  const label=r.hidden?"Skjult køb":r.text||"Ingen banktekst";
  const search=r.hidden?"skjult køb":[label,r.status,r.booking,r.transaction,r.value,rawDate(r.booking),rawDate(r.transaction),Number.isSafeInteger(r.amount)?String(Math.abs(r.amount)/100):""].join(" ").toLocaleLowerCase("da-DK");
- return '<div class="raw-bank-row" data-raw-search="'+safe(search)+'"><div><div class="raw-description">'+safe(label)+' <span class="raw-status-code">'+safe(rawStatusLabel(r.status))+(r.status?" · "+safe(r.status):"")+'</span></div><div class="raw-bank-meta">'+safe(dates)+'</div>'+(!r.hasReference&&!r.hidden?'<span class="raw-bank-meta">Intet stabilt bank-ID</span>':"")+'</div><div style="text-align:right"><strong class="'+cls+'">'+(r.hidden?"•••":(r.amount>0?"+":"")+safe(rawMoney(r.amount,r.currency)))+'</strong>'+(!r.hidden&&r.balanceAfter?'<div class="raw-bank-meta">Saldo: '+safe(rawMoney(r.balanceAfter.amount,r.balanceAfter.currency))+'</div>':"")+'</div></div>';
+ return '<div class="raw-bank-row" data-raw-search="'+safe(search)+'"><div><div class="raw-description">'+safe(label)+' <span class="raw-status-code">'+safe(rawStatusLabel(r.status))+(r.status?" · "+safe(r.status):"")+'</span></div><div class="raw-bank-meta">'+safe(dates)+'</div>'+(!r.hasReference&&!r.hidden?'<span class="raw-bank-meta">Intet stabilt bank-ID</span>':"")+rawPlacementHtml(r)+'</div><div style="text-align:right"><strong class="'+cls+'">'+(r.hidden?"•••":(r.amount>0?"+":"")+safe(rawMoney(r.amount,r.currency)))+'</strong>'+(!r.hidden&&r.balanceAfter?'<div class="raw-bank-meta">Saldo: '+safe(rawMoney(r.balanceAfter.amount,r.balanceAfter.currency))+'</div>':"")+'</div></div>';
 }
 function rawBankGroupHtml(g){
  const labels={all:"Kontoudtog – alle returnerede statusser",PDNG:"Foreløbige posteringer (PDNG)",HOLD:"Reservationer (HOLD)",SCHD:"Planlagte posteringer (SCHD)"};
@@ -270,6 +301,7 @@ async function openRawBank(){
  finally{clearTimeout(timer);if(active()){rawBusy=false;$("rawRefresh").disabled=false;}}
 }
 $("rawRefresh").onclick=openRawBank;
+$("rawContent").addEventListener("click",e=>{const b=e.target.closest("[data-raw-assign]");if(b)rawAssignClick(b);});
 const appPages=["budget","spending","history","planning","investing","rawdata","settings"];
 function rememberedPage(uid){try{const p=localStorage.getItem("l2c-page:"+uid);return appPages.includes(p)?p:"budget";}catch{return "budget";}}
 function setPage(p){if(p==="ledger")p="budget";if(p==="bank")p="settings";if(!appPages.includes(p))p="budget";if(page==="rawdata"&&p!=="rawdata")clearRawBank();if(user)try{localStorage.setItem("l2c-page:"+user.id,p);}catch{}if(p!=="settings")lockPrivateSalary();if(page==="settings"&&p!=="settings"&&financingPreviousMonth!==null){$("budgetMonth").value=financingPreviousMonth.slice(0,7);financingPreviousMonth=null;financingOpen=false;}page=p;for(const x of appPages){$(x).hidden=x!==p;const tab=document.querySelector('[data-page="'+x+'"]');tab.classList.toggle("active",x===p);if(x===p)tab.setAttribute("aria-current","page");else tab.removeAttribute("aria-current");}if(p==="history"){renderHistory();budgetRequest("budget_status");}if(p==="settings"){bankStatus();bankPage();renderCycleSettings();budgetRequest("budget_status");}if(p==="budget")openBudget();if(p==="spending")openSpending();if(p==="planning")openPlan();if(p==="investing")openInvestLab();if(p==="rawdata")openRawBank();}
