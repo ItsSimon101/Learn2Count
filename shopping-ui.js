@@ -6,7 +6,7 @@ const by=id=>document.getElementById(id),dialog=by("shopDialog"),shortcut=by("sh
 if(!dialog||!shortcut)return;
 const knownRefresh=by("shopKnownRefresh");
 const status=by("shopStatus"),search=by("shopSearch"),category=by("shopCategory"),priceMode=by("shopPriceMode"),body=by("shopContent"),filter=by("shopFilter"),count=by("shopCount"),last=by("shopLast"),refresh=by("shopRefresh"),lookup=by("shopLookup"),tabButtons=[...dialog.querySelectorAll("[data-shop-tab]")],storeButtons=[...dialog.querySelectorAll("[data-shop-store]")];
-let store="all",tab="offers",rows=[],catalogueStatus=[],lastUpdated=null,uid=null,prefs={favorites:{},list:[]},expanded=new Set(),working=false,generation=0,limit=60,saveQueue=Promise.resolve(),prefsReady=false;
+let store="all",tab="offers",rows=[],catalogueStatus=[],lastUpdated=null,uid=null,prefs={favorites:{},list:[]},expanded=new Set(),working=false,generation=0,limit=60,saveQueue=Promise.resolve(),prefsReady=false,catalogueReady=false,catalogueAt=0,loadPromise=null;
 const priceFmt=new Intl.NumberFormat("da-DK",{minimumFractionDigits:2,maximumFractionDigits:2});
 const qtyFmt=new Intl.NumberFormat("da-DK",{maximumFractionDigits:3});
 const kr=n=>Number.isFinite(n)?priceFmt.format(n)+" kr.":"—";
@@ -14,7 +14,7 @@ const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className
 const button=(text,cls,action,label)=>{const b=el("button",cls,text);b.type="button";if(label)b.setAttribute("aria-label",label);b.onclick=action;return b};
 const add=(parent,...children)=>{parent.append(...children);return parent};
 const muted=t=>el("span","shop-muted",t);
-const isCurrent=g=>g===generation&&dialog.open;
+const isCurrent=g=>g===generation&&!by("logout").hidden;
 const setStatus=(s,error=false)=>{status.textContent=s;status.classList.toggle("error",error)};
 const today=()=>C.day();
 function size(amount,unit){if(!Number.isFinite(amount)||amount<=0||!unit)return"";if(unit==="kg"&&amount<1)return qtyFmt.format(amount*1000)+" g";if(unit==="l"&&amount<1)return qtyFmt.format(amount*1000)+" ml";return qtyFmt.format(amount)+" "+unit}
@@ -54,7 +54,7 @@ function persist(){
 async function loadCatalogue(g){
  const data=await api();
  if(!isCurrent(g))return;
- rows=Array.isArray(data.rows)?data.rows:[];catalogueStatus=Array.isArray(data.status)?data.status:[];lastUpdated=data.lastUpdated||null;render();
+ rows=Array.isArray(data.rows)?data.rows:[];catalogueStatus=Array.isArray(data.status)?data.status:[];lastUpdated=data.lastUpdated||null;catalogueReady=true;catalogueAt=Date.now();if(dialog.open)render();
 }
 function updateButtons(){
  refresh.disabled=working;knownRefresh.disabled=working;lookup.disabled=working||search.value.trim().length<2;tabButtons.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.shopTab===tab)));
@@ -243,14 +243,38 @@ async function lookupMore(){
  }catch(e){if(isCurrent(g))setStatus(e.message,true)}
  finally{if(g===generation){working=false;updateButtons()}}
 }
-async function open(){
+// Keep the catalogue and account preferences in memory across dialog closes.
+// Background warmup only reads already stored offers; it never triggers provider refreshes.
+function clearShoppingSession(){
+ ++generation;uid=null;working=false;loadPromise=null;catalogueReady=false;catalogueAt=0;prefsReady=false;prefs={favorites:{},list:[]};rows=[];catalogueStatus=[];lastUpdated=null;expanded.clear();store="all";tab="offers";search.value="";category.value="all";priceMode.value="offers";limit=60;body.replaceChildren();
+}
+async function warmShopping(){
+ if(by("logout").hidden)return;
+ if(loadPromise)return loadPromise;
+ if(working)return;
+ const g=generation;
+ const job=(async()=>{
+  working=true;updateButtons();
+  if(dialog.open&&!catalogueReady)setStatus("Indlæser indkøb…");
+  try{
+   const s=await session();if(!isCurrent(g))return;
+   if(uid&&uid!==s.user.id){clearShoppingSession();return warmShopping();}
+   uid=s.user.id;
+   const tasks=[];
+   if(!prefsReady){await saveQueue.catch(()=>{});if(isCurrent(g))tasks.push(loadPrefs(s,g));}
+   if(!catalogueReady||Date.now()-catalogueAt>=300000)tasks.push(loadCatalogue(g));
+   await Promise.all(tasks);
+   if(isCurrent(g)&&dialog.open){setStatus("");render();}
+  }catch(e){if(isCurrent(g)&&dialog.open)setStatus((e.message||"Kunne ikke hente indkøb.")+(catalogueReady?" Viser senest hentede priser.":""),true);}
+  finally{if(g===generation){working=false;updateButtons();if(dialog.open)render();}}
+ })();
+ loadPromise=job;try{await job;}finally{if(loadPromise===job)loadPromise=null;}
+}
+function open(){
  if(dialog.open)return;
- const g=++generation;working=true;rows=[];catalogueStatus=[];lastUpdated=null;prefsReady=false;prefs={favorites:{},list:[]};expanded.clear();store="all";tab="offers";search.value="";category.value="all";priceMode.value="offers";limit=60;dialog.showModal();render();setStatus("Indlæser indkøb…");
- try{
-  const s=await session();if(!isCurrent(g))return;
-  uid=s.user.id;await Promise.all([loadPrefs(s,g),loadCatalogue(g)]);if(isCurrent(g)){setStatus("");render()}
- }catch(e){if(isCurrent(g))setStatus(e.message,true)}
- finally{if(g===generation){working=false;render()}}
+ dialog.showModal();render();
+ if(!catalogueReady)setStatus("Indlæser indkøb…");
+ warmShopping();
 }
 for(const cat of [...new Set([...C.definitions.map(d=>d.category),"Ikke kategoriseret","Blandede tilbud"])].sort((a,b)=>a.localeCompare(b,"da"))){const o=el("option","",cat);o.value=cat;category.append(o)}
 for(const b of tabButtons)b.onclick=()=>{tab=b.dataset.shopTab;limit=60;body.scrollTop=0;setStatus("");render()};
@@ -259,7 +283,8 @@ search.oninput=()=>{if(search.value.trim())priceMode.value="all";else priceMode.
 search.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();if(!lookup.disabled)lookupMore()}};
 category.onchange=()=>{limit=60;render()};priceMode.onchange=()=>{limit=60;render()};
 refresh.onclick=refreshAll;knownRefresh.onclick=refreshKnown;lookup.onclick=lookupMore;shortcut.onclick=open;by("shopClose").onclick=()=>dialog.close();
-dialog.addEventListener("close",()=>{++generation;working=false;shortcut.focus()});
-const logout=by("logout");function visibility(){const loggedIn=!logout.hidden;shortcut.hidden=!loggedIn;if(!loggedIn){if(dialog.open)dialog.close();uid=null;prefsReady=false;prefs={favorites:{},list:[]};rows=[];lastUpdated=null;body.replaceChildren()}}
+dialog.addEventListener("close",()=>{shortcut.focus()});
+const logout=by("logout");function visibility(){const loggedIn=!logout.hidden;shortcut.hidden=!loggedIn;if(!loggedIn){if(dialog.open)dialog.close();clearShoppingSession();}else warmShopping();}
+window.addEventListener("l2c-session",()=>{if(dialog.open)dialog.close();clearShoppingSession();visibility();});
 new MutationObserver(visibility).observe(logout,{attributes:true,attributeFilter:["hidden"]});visibility();
 })();
