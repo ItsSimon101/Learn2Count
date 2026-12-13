@@ -2763,7 +2763,7 @@ function rawBankRow(t,ah,state,hiddenRows){
  const hidden=!!(ref&&privatePurchaseMask(state,ref)!==null)||(!ref&&Object.keys(state.privatePurchases||{}).length>0&&signed!==null&&signed<0)||hiddenRows.some(r=>r.accountId===accountId&&signed!==null&&Math.abs(minor(r.amount))===Math.abs(signed)&&date&&Math.abs(Date.parse(r.date)-Date.parse(date))<=7*86400000);
  const bankText=Array.isArray(t?.remittance_information)?t.remittance_information.filter(x=>typeof x==="string").join(" "):"";
  const party=dir==="DBIT"?t?.creditor?.name:t?.debtor?.name;
- return {status:rawBankText(t?.status,20)||null,booking,transaction,value,direction:dir==="DBIT"||dir==="CRDT"?dir:null,amount:hidden?null:signed,currency:amount?.currency||null,text:hidden?"Skjult køb":rawBankText(bankText||party||t?.note),hidden,hasReference:!!ref,balanceAfter:hidden?null:rawBankMoney(t?.balance_after_transaction)};
+ return {status:rawBankText(t?.status,20)||null,booking,transaction,value,direction:dir==="DBIT"||dir==="CRDT"?dir:null,amount:hidden?null:signed,currency:amount?.currency||null,text:hidden?"Skjult køb":rawBankText(bankText||party||t?.note),hidden,hasReference:!!ref,id:hidden?null:ref,balanceAfter:hidden?null:rawBankMoney(t?.balance_after_transaction)};
 }
 async function rawBankReadPages(uid,params,ah,state,hiddenRows){
  const rows=[],cursors=new Set();let continuation=null,pages=0;
@@ -2792,6 +2792,46 @@ async function rawBankAccount(a,ah,state,hiddenRows,from,today){
  const [balances,groups]=await Promise.all([balance(),Promise.all(queries.map(async q=>({key:q.key,...await rawBankReadPages(a.uid,q.params,ah,state,hiddenRows)})))]);
  return {balances,groups};
 }
+// Raw statements keep bank fields unchanged. Placement is an overlay from the existing ledger.
+function rawPlacement(state,scope,range,bank){
+ const rows=scope.archive.rows||[],ledger=scope.ledger||{rows:[]},ss=scope.state;
+ const ids=new Set((bank.accounts||[]).map(a=>a.id)),saving=chooseSavingsAccount(bank.accounts||[],state.savingsAccountId,state.manualSavingsAccountId);
+ const fixed=new Map(),receipts=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint)),fin=financingKeys(ss);
+ for(const a of ss.agreements||[])for(const sample of a.samples||[])fixed.set(sample.key,a);
+ const map=new Map();
+ for(const r of rows){
+  if(!ids.has(r.accountId)||r.date<range.from||r.date>range.to||privatePurchaseMask(state,r.id)!==null)continue;
+  const a=fixed.get(r.id),cl=state.accountingClasses?.[r.id],internal=accountingTransferTarget(r,ids);
+  const locked=r.accountId===saving||!!internal||fin.has(r.id)||receipts.has(r.id)||!!r.refund||!!(a&&a.method!=="net"&&!cl);
+  const category=state.spendOverrides?.[r.id]||state.spendRules?.[r.merchantId]||r.category||"Øvrigt";
+  const label=r.accountId===saving?"Opsparing":internal?"Intern overførsel":fin.has(r.id)?"Finansiering":receipts.has(r.id)?"Budgetpost":cl?.kind==="extra-income"?"Engangsindtægt"+(cl.name?" · "+cl.name:""):cl?.kind==="spending"?"Forbrug · "+category:a?a.name:r.sharedBoundary?"Personligt bidrag":r.refund?"Refusion":r.amount<0?"Øvrige indtægter":category==="Ikke forbrug"?"Ikke forbrug":"Forbrug · "+category;
+  const cash=!locked&&state.spendingEnabled&&((r.amount<0&&!r.refund)||(r.amount>0&&(r.sharedBoundary||a?.method==="net"||cl?.kind==="spending")));
+  const spend=!locked&&state.spendingEnabled&&r.amount>0&&(!r.sharedBoundary&&!a||cl?.kind==="spending");
+  map.set(r.id,{label,cash:cash?{kind:r.amount<0?"extra-income":"spending",current:cl?.kind||"default",name:cl?.name||null}:null,category:spend?category:null});
+ }
+ return map;
+}
+async function rawAssignAction(u,input){
+ const d=await budgetRead(u),state=d.state,conn=await rpc("l2c_bank_status",{p_owner:u});
+ if(!conn.connected||!state.spendingEnabled)throw new SafeError(409,"Forbind banken og aktivér Forbrug.");
+ if(typeof input.id!=="string"||!(/^[0-9a-f]{64}$/.test(input.id)))throw new SafeError(400,"Ugyldigt bank-ID.");
+ const today=budgetToday(),info=cycleInfo(internalClean(state,{rows:[]}).state,today),from=info.ready?info.periods.at(-1).from:monthAt(monthIndex(today));
+ const archive=await archiveAnalysis(u,state,from,today),ledger=await rpc("l2c_budget_ledger",{p_owner:u});
+ const scope=sharedScope(state,archive,ledger),bank=balanceSummary(state,await balanceSessionTag(u,true),true);
+ const row=rawPlacement(state,scope,{from,to:today},bank).get(input.id);
+ if(!row)throw new SafeError(409,"Posteringen skal først importeres i regnskabet.");
+ if(input.kind==="category"){
+  if(row.category===null||!spendCategories.includes(input.category)||input.category==="Ikke forbrug"&&state.accountingClasses?.[input.id]?.kind==="spending")throw new SafeError(400,"Kategorien kan ikke ændres for denne postering.");
+  state.spendOverrides={...(state.spendOverrides||{}),[input.id]:input.category};
+  await budgetSave(u,d);
+ }else{
+  if(!row.cash||!["default",row.cash.kind].includes(input.kind))throw new SafeError(400,"Placeringen kan ikke ændres for denne postering.");
+  // Reuse the established validation and classification rules, not a second ledger.
+  await accountingEdit(u,d,{action:"budget_cash_classify",id:input.id,kind:input.kind,name:input.name,month:info.currentMonth},conn);
+ }
+ return {ok:true};
+}
+
 async function rawBankAction(u){
  const d=await budgetRead(u),state=d.state,session=await liveSession(u),info=await eb("/sessions/"+session.session_id);
  if(info?.status!=="AUTHORIZED"||info?.aspsp?.country!=="DK")throw new SafeError(409,"Banksamtykket er ikke længere aktivt.");
@@ -2806,9 +2846,12 @@ async function rawBankAction(u){
  if(selected.length>12)throw new SafeError(422,"Antal konti kan ikke håndteres.");
  const saving=chooseSavingsAccount(selected,state.savingsAccountId,state.manualSavingsAccountId);
  // Keep the existing visual purchase privacy rule even in diagnostic mode.
- const hiddenRows=Object.keys(state.privatePurchases||{}).length?(await netArchive(u,state)).filter(r=>privatePurchaseMask(state,r.id)!==null):[];
+ const archived=await netArchive(u,state),hiddenRows=archived.filter(r=>privatePurchaseMask(state,r.id)!==null);
  const accounts=await Promise.all(selected.map(async (x,i)=>({name:"Konto "+(i+1),isSavings:x.id===saving,...await rawBankAccount(x.a,x.ah,state,hiddenRows,from,today)})));
- return {from,to:today,checkedAt:new Date().toISOString(),unidentified,accounts};
+ const ledger=await rpc("l2c_budget_ledger",{p_owner:u}),scope=sharedScope(state,{rows:archived},ledger),bank={accounts:selected};
+ const placement=rawPlacement(state,scope,{from,to:today},bank);
+ for(const a of accounts)for(const g of a.groups||[])for(const r of g.rows||[])if(r.id&&!r.hidden){r.placement=placement.get(r.id)||null;}
+ return {from,to:today,checkedAt:new Date().toISOString(),unidentified,accounts,categories:spendCategories};
 }
 
 Deno.serve(async(req:Request)=>{
@@ -2839,6 +2882,7 @@ Deno.serve(async(req:Request)=>{
   checkConfig();const u=await owner(req);
   const input=await req.json();const action=input?.action;
   if(action==="raw_bank_status")return json(await rawBankAction(u));
+  if(action==="raw_bank_assign")return json(await rawAssignAction(u,input));
   if(action==="private_salary")return json(await privateSalaryAction(u,input));
   if(action==="card_check")return json(await detailedCardCheck(u,input));
    if(action==="status"){const status=await rpc("l2c_bank_status",{p_owner:u});const tag=await balanceSessionTag(u,!!status.connected);return json({...status,balancesEnabled:!!tag?.allowed});}
