@@ -810,6 +810,13 @@ function futureBookedSummary(state,archive,bank,snap){
  return {credits,debits,count:rows.length,ambiguous,refs:rows.map(r=>r.ref),entries:rows.map(r=>({accountId:r.accountId,amount:r.amount,booking:r.booking})),namedIncome:namedProvisionalIncome(state,rows,'future-booked'),complete:data?.date===state.lastFetch?.to&&data?.futureComplete===true};
 }
 
+// Owner-confirmed loan instalment, returned by the bank as a reference-less pending credit.
+ // This is a narrow exception, not a general sign reversal or a new expense.
+function confirmedPendingLoan(t,n,ref){
+ if(t?.status!=="PDNG"||t.credit_debit_indicator!=="CRDT"||t.transaction_amount?.currency!=="DKK"||n!==307371||ref||t.booking_date!=="2027-01-04"||t.transaction_date||t.value_date)return false;
+ const text=Array.isArray(t.remittance_information)?t.remittance_information.filter(x=>typeof x==="string").join(" "):"";
+ return ownerNameLabel({merchant:text||t.debtor?.name||t.note},hash,budgetText);
+}
 function pendingBankEntry(t,accountHash,today){
  if(t?.status!=="PDNG")return null;
  const amt=t.transaction_amount?.amount,dir=t.credit_debit_indicator;
@@ -819,7 +826,7 @@ function pendingBankEntry(t,accountHash,today){
  const booking=valid(t.booking_date)?t.booking_date:null;
  const date=valid(t.transaction_date)&&t.transaction_date<=today?t.transaction_date:valid(t.value_date)&&t.value_date<=today?t.value_date:booking&&booking<=today?booking:today;
  const ref=typeof t.entry_reference==="string"&&t.entry_reference.trim()&&t.entry_reference.length<=2048?hash(JSON.stringify([accountHash,t.entry_reference])):null;
- return {accountId:hash("spend-account:"+accountHash),ref,date,booking,amount:dir==="DBIT"?-n:n};
+ return {accountId:hash("spend-account:"+accountHash),ref,date,booking,amount:dir==="DBIT"?-n:n,...(confirmedPendingLoan(t,n,ref)?{confirmedLoan:true}:{})};
 }
 async function collectPendingBank(session,info,state,today){
  const excluded=excludedAccountIds(state);
@@ -853,12 +860,13 @@ function pendingBankSummary(state,archive,bank,snap,range){
  const data=state.pendingBankSnapshot,free=(bank.accounts||[]).filter(a=>a.id!==snap.saving),ids=new Set(free.map(a=>a.id));
  const complete=!!data&&data.date===state.lastFetch?.to&&data.accounts?.length>0&&free.every(a=>data.accounts.some(x=>x.accountId===a.id&&x.ok&&!x.invalid));
  if(!data||data.date!==state.lastFetch?.to)return {checkedAt:null,complete:false,credits:0,debits:0,availableCredit:0,ambiguous:0,rows:[]};
- const future=futureBookedSummary(state,archive,bank,snap),futureRefs=new Set(future.refs),booked=archive.rows||[],byId=new Set(booked.filter(r=>!r.accountingManual).map(r=>r.id)),rows=[];let ambiguous=0;
+ const future=futureBookedSummary(state,archive,bank,snap),futureRefs=new Set(future.refs),booked=archive.rows||[],byId=new Set(booked.filter(r=>!r.accountingManual).map(r=>r.id)),rows=[];let ambiguous=0,excludedLoanCredits=0;
  for(const a of data.accounts||[]){
   if(!a.ok||!ids.has(a.accountId))continue;
   const duplicates=new Map();
   for(const p of a.rows||[])if(!p.ref){const k=[p.date,p.booking,p.amount].join("|");duplicates.set(k,(duplicates.get(k)||0)+1);}
   for(const p of a.rows||[]){
+   if(p.confirmedLoan===true&&p.amount===307371&&p.booking==="2027-01-04"&&!p.ref){excludedLoanCredits+=p.amount;continue;}
    if(p.ref&&(byId.has(p.ref)||futureRefs.has(p.ref)))continue;
    if(future.entries.some(r=>r.accountId===p.accountId&&r.amount===p.amount&&Math.abs(Date.parse(r.booking)-Date.parse(p.booking||p.date))<=7*86400000)){ambiguous++;continue;}
    const near=booked.some(r=>r.accountId===p.accountId&&Number.isFinite(r.amount)&&-minor(r.amount)===p.amount&&Math.abs(Date.parse(r.date)-Date.parse(p.booking||p.date))<=7*86400000);
@@ -877,7 +885,7 @@ function pendingBankSummary(state,archive,bank,snap,range){
  // Only aggregate amounts and dates leave the owner-authenticated accounting API.
  const publicRows=rows.map(({date,booking,amount})=>({date,booking,amount}));
  const effectiveDebits=free.reduce((n,a)=>{const reported=rows.filter(r=>r.accountId===a.id).reduce((s,r)=>s+Math.max(0,-r.amount),0),hold=Number.isFinite(a.available?.amount)&&Number.isFinite(a.booked?.amount)&&(a.available.type==="ITAV"||a.available.date===a.booked.date)?Math.max(0,minor(a.booked.amount)-minor(a.available.amount)):0;return n+Math.max(reported,hold);},0);
- return {checkedAt:data.checkedAt,complete,credits,debits,availableCredit,effectiveDebits,ambiguous:ambiguous+future.ambiguous,rows:publicRows,namedIncome:[...future.namedIncome,...namedProvisionalIncome(state,rows,'pending')],futureBooked:{credits:future.credits,debits:future.debits,count:future.count,complete:future.complete}};
+ return {checkedAt:data.checkedAt,complete,credits,debits,availableCredit,effectiveDebits,excludedLoanCredits,ambiguous:ambiguous+future.ambiguous,rows:publicRows,namedIncome:[...future.namedIncome,...namedProvisionalIncome(state,rows,'pending')],futureBooked:{credits:future.credits,debits:future.debits,count:future.count,complete:future.complete}};
 }
 function applyPendingBank(result,p){
  // Bank holds and reported pending debits overlap. Count the larger amount,
@@ -2781,7 +2789,7 @@ function rawBankRow(t,ah,state,hiddenRows){
  const hidden=!!(ref&&privatePurchaseMask(state,ref)!==null)||(!ref&&Object.keys(state.privatePurchases||{}).length>0&&signed!==null&&signed<0)||hiddenRows.some(r=>r.accountId===accountId&&signed!==null&&Math.abs(minor(r.amount))===Math.abs(signed)&&date&&Math.abs(Date.parse(r.date)-Date.parse(date))<=7*86400000);
  const bankText=Array.isArray(t?.remittance_information)?t.remittance_information.filter(x=>typeof x==="string").join(" "):"";
  const party=dir==="DBIT"?t?.creditor?.name:t?.debtor?.name;
- return {status:rawBankText(t?.status,20)||null,booking,transaction,value,direction:dir==="DBIT"||dir==="CRDT"?dir:null,amount:hidden?null:signed,currency:amount?.currency||null,text:hidden?"Skjult køb":rawBankText(bankText||party||t?.note),hidden,hasReference:!!ref,id:hidden?null:ref,balanceAfter:hidden?null:rawBankMoney(t?.balance_after_transaction)};
+ return {status:rawBankText(t?.status,20)||null,booking,transaction,value,direction:dir==="DBIT"||dir==="CRDT"?dir:null,amount:hidden?null:signed,currency:amount?.currency||null,text:hidden?"Skjult køb":rawBankText(bankText||party||t?.note),hidden,...(!hidden&&confirmedPendingLoan(t,signed,ref)?{placement:{label:"Billån · allerede budgetteret",options:[],waiting:false},excludedPendingLoan:true}:{}),hasReference:!!ref,id:hidden?null:ref,balanceAfter:hidden?null:rawBankMoney(t?.balance_after_transaction)};
 }
 async function rawBankReadPages(uid,params,ah,state,hiddenRows){
  const rows=[],cursors=new Set();let continuation=null,pages=0;
