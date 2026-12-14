@@ -371,11 +371,20 @@ function runAccountingRegression(backend,frontend){
   const proposed=y(annual([...cr,tx("planned-income","2026-02-20",-8888,{accountingManual:true,accountingClass:"extra-income"}),tx("planned-spend","2026-02-21",7777,{accountingManual:true,accountingClass:"spending"})],blocks,{...cs,agreements:[...cs.agreements,{kind:"expense",expected:9999,samples:[]}]}));
   eq(JSON.stringify(proposed),JSON.stringify(base));
  });
+ check("Year selector trusts backend salary-funded December and January labels, not calendar start dates",()=>{
+  const src=extract(frontend,"calendarReports","\nfunction yearMoney"),get=new Function(src+"\nreturn {documentedYears,calendarYearData};")();
+  const report={calendarHistory:{unit:"øre",basis:"calendar-booked-v4",years:[
+   {year:"2026",from:"2026-11-27",to:"2026-12-29",months:[{month:"2026-12-01"}],totals:{income:2801900}},
+   {year:"2027",from:"2026-12-30",to:"2026-12-30",months:[{month:"2027-01-01"}],totals:{income:2100000}}]}};
+  eq(get.documentedYears(report).join(","),"2027,2026");
+  eq(get.calendarYearData(report,"2026").totals.income,2801900);
+  eq(get.calendarYearData(report,"2027").totals.income,2100000);
+ });
  return tests;
 }
 
 const backend=readFileSync(new URL("../supabase/functions/learn2count-bank/index.ts",import.meta.url),"utf8");
-const frontend=readFileSync(new URL("../index.html",import.meta.url),"utf8");
+const frontend=["../index.html","../history-ui.js","../raw-bank-ui.js"].map(path=>readFileSync(new URL(path,import.meta.url),"utf8")).join("\n");
 const passed=runAccountingRegression(backend,frontend);
 for(const name of passed)console.log("PASS "+name);
 console.log(passed.length+" accounting regression checks passed");

@@ -2124,7 +2124,7 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingS
  const identity=r=>JSON.stringify([r.date,r.accountId,minor(r.amount)]);
  for(const r of relevant){
   if(r.date<earliest)continue;
-  if(!r.id||!r.accountId||!Number.isFinite(r.amount)||!Number.isSafeInteger(minor(r.amount))||r.accountingManual){bad(r.date);continue;}
+  if(!r.id||!r.accountId||!Number.isFinite(r.amount)||!Number.isSafeInteger(minor(r.amount))){bad(r.date);continue;}
   const old=seen.get(r.id);
   if(old){if(identity(old)!==identity(r)){badIds.add(r.id);bad(old.date);bad(r.date);}continue;}
   seen.set(r.id,r);
@@ -3235,18 +3235,6 @@ function rawWaitingPlacement(state,r,isSavings,from,today,blocked,agreements=[])
 }
 function rawWaitingBlocked(state,archived,ledger){
  return new Set([...archived.map(r=>r.id),...(ledger.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint),...(state.agreements||[]).flatMap(a=>(a.samples||[]).map(r=>r.key)),...financingKeys(state)]);
-}
-function saveRawWaitingChoice(state,input,p){
- if(input.kind==="category"){
-  if(p.category===null||!spendCategories.includes(input.category))throw new SafeError(400,"Vælg en gyldig forbrugskategori.");
-  state.spendOverrides={...(state.spendOverrides||{}),[input.id]:input.category};
- }else{
-  if(!p.cash||!["default","extra-income"].includes(input.kind))throw new SafeError(400,"Placeringen kan ikke ændres for denne postering.");
-  const classes={...(state.accountingClasses||{})};
-  if(input.kind==="default")delete classes[input.id];
-  else classes[input.id]={kind:"extra-income",name:typeof input.name==="string"&&input.name.trim()?input.name.trim().slice(0,100):null};
-  state.accountingClasses=classes;
- }
 }
 
 async function rawAssignAction(u,input){
