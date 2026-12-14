@@ -1326,12 +1326,14 @@ function planningBasis(state,ledger,info,today,receiptDates,history,trace,split,
 }
 
 async function retainedCalendarHistory(u,state,rawState,rawLedger,archive,ledger,today,analysis,bank){
- if(monthIndex(today)-23<=monthIndex(HISTORY_REPORTING_START))return calendarYearHistory(state,archive,ledger,today,analysis,bank);
- const rawArchive=await archiveAnalysis(u,rawState,HISTORY_REPORTING_START,today,HISTORY_REPORTING_START);
+ const retainedStart=monthAt(monthIndex(HISTORY_REPORTING_START)-1);
+ const infoNow=cycleInfo(internalClean(state,{rows:[]}).state,today);
+ if(monthIndex(today)-23<=monthIndex(retainedStart))return calendarYearHistory(state,archive,ledger,today,analysis,bank,HISTORY_REPORTING_START,infoNow);
+ const rawArchive=await archiveAnalysis(u,rawState,retainedStart,today,retainedStart);
  const scope=accountingScope(sharedScope(rawState,rawArchive,rawLedger),rawState);
  const info=cycleInfo(internalClean(scope.state,{rows:[]}).state,today);
  const historicalLedger=autoSingleExpenseLedger(scope.state,scope.archive,scope.ledger,info,minor,monthAt,monthIndex,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,hash,budgetText);
- return calendarYearHistory(scope.state,scope.archive,historicalLedger,today,refundMatches(scope.state,scope.archive.rows,historicalLedger),bank);
+ return calendarYearHistory(scope.state,scope.archive,historicalLedger,today,refundMatches(scope.state,scope.archive.rows,historicalLedger),bank,HISTORY_REPORTING_START,info);
 }
 async function unifiedView(u:string,d:any,m:unknown,connected:boolean,includePlanning=false){
  await refreshStoredInternal(u,d.state);
@@ -2099,18 +2101,26 @@ function historyPendingPurchases(state,archive,ledger,bank,date){
  if(data.futureComplete===true)for(const p of futureCandidates){const old=byRef.get(p.ref);if(old?.source==="pending"&&old.amount===p.amount&&old.accountId===p.accountId&&!p.purchaseDate)old.source="future-booked";}
  return [...byRef.values()].filter(p=>!conflicts.has(p.id)&&!(p.source==="pending"&&(futureRefs.has(p.id)||futureCandidates.some(q=>q.accountId===p.accountId&&q.amount===p.amount&&Math.abs(Date.parse(q.booking||q.date)-Date.parse(p.date))<=7*86400000)))&&!booked.some(r=>r.accountId===p.accountId&&Number.isFinite(r.amount)&&-minor(r.amount)===p.amount&&Math.abs(Date.parse(r.date)-Date.parse(p.date))<=7*86400000));
 }
-function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingStart=HISTORY_REPORTING_START){
+function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingStart=HISTORY_REPORTING_START,info=null){
+ // Only observed bank records are historical evidence. Unmatched manual Budget entries are not Rådata.
+ archive={...archive,rows:(archive.rows||[]).filter(r=>!r.accountingManual)};
  const blocks=archive.blocks||[],excluded=excludedAccountIds(state);
  const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d+"T00:00:00Z").toISOString().slice(0,10)===d;
  const snapshot=calendarBankSnapshot(bank,today),lastFetch=state.lastFetch?.to;
  // The reporting clock follows the latest bank evidence, including across New Year.
  const asOf=snapshot?.date||(validDate(lastFetch)&&lastFetch<=today?lastFetch:today);
- const currentYear=Number(asOf.slice(0,4));
+ // History uses actual Budget periods when salary mode is selected. The
+ // month label, not the booking month of the funding payday, determines the year.
+ const salaryMode=info?.mode==="salary";
+ const salaryRanges=salaryMode?(info.periods||[]).filter(p=>validDate(p.month)&&p.month>=monthAt(monthIndex(reportingStart))&&validDate(p.from)&&validDate(p.to)&&p.from<=asOf&&p.to>=p.from).map(p=>({...p,to:p.to>asOf?asOf:p.to})).sort((a,b)=>a.from.localeCompare(b.from)):[];
+ if(salaryMode&&!salaryRanges.length)return {unit:"øre",basis:"calendar-booked-v4",years:[]};
+ const currentYear=Number((salaryMode?salaryRanges.at(-1).month:asOf).slice(0,4));
+ const rangeMonth=date=>salaryMode?salaryRanges.find(p=>date>=p.from&&date<=p.to)?.month:monthAt(monthIndex(date));
  const relevant=(archive.rows||[]).filter(r=>!excluded.has(r.accountId)&&validDate(r.date)&&r.date<=asOf);
  const availableMonths=[...blocks.map(b=>b.month).filter(validDate),...relevant.map(r=>monthAt(monthIndex(r.date)))].filter(m=>m>=monthAt(monthIndex(reportingStart))&&m<=asOf);
- const firstYear=Math.max(Number(reportingStart.slice(0,4)),availableMonths.length?Number(availableMonths.sort()[0].slice(0,4)):currentYear);
- const earliest=String(firstYear)+"-01-01"<reportingStart?reportingStart:String(firstYear)+"-01-01",byMonth=new Map(),seen=new Map(),badIds=new Set(),invalidDates=new Set();
- const bad=d=>{if(validDate(d)&&d>=earliest&&d<=today)invalidDates.add(monthAt(monthIndex(d)));};
+ const firstYear=salaryMode?Number(salaryRanges[0].month.slice(0,4)):Math.max(Number(reportingStart.slice(0,4)),availableMonths.length?Number(availableMonths.sort()[0].slice(0,4)):currentYear);
+ const earliest=salaryMode?salaryRanges[0].from:(String(firstYear)+"-01-01"<reportingStart?reportingStart:String(firstYear)+"-01-01"),byMonth=new Map(),seen=new Map(),badIds=new Set(),invalidDates=new Set();
+ const bad=d=>{if(validDate(d)&&d>=earliest&&d<=asOf){const month=rangeMonth(d);if(month)invalidDates.add(month);}};
  const identity=r=>JSON.stringify([r.date,r.accountId,minor(r.amount)]);
  for(const r of relevant){
   if(r.date<earliest)continue;
@@ -2135,13 +2145,13 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingS
  const targets=calendarTransferEvidence(rows,classes,ids),reviewReturns=calendarReviewReturns(rows,classes),timeline=calendarSavingsTimeline(state);
  const savingsAt=date=>timeline.filter(x=>x.from<=date).at(-1)?.accountId||null;
  const earlyBooked=[];
- const monthBucket=date=>{const month=monthAt(monthIndex(date));if(!byMonth.has(month))byMonth.set(month,{booked:emptyBookedTotals(),internalSavingsIn:0,internalSavingsOut:0,first:date,last:date});return byMonth.get(month);};
+ const monthBucket=date=>{const month=rangeMonth(date);if(!month)return null;if(!byMonth.has(month))byMonth.set(month,{booked:emptyBookedTotals(),internalSavingsIn:0,internalSavingsOut:0,first:date,last:date});return byMonth.get(month);};
  for(const r of rows){
   const base=classes.get(r.id),target=targets.get(r.id),n=-minor(r.amount);
   const purchased=base.bucket==="spending"&&!base.uncertain&&!target&&n<0&&validDate(r.purchaseDate)&&r.purchaseDate<=r.date?r.purchaseDate:r.date;
   if(purchased<r.date)earlyBooked.push({date:purchased,booking:r.date,amount:n});
-  if(purchased<reportingStart)continue;
-  const p=monthBucket(purchased),saving=savingsAt(purchased);
+  if(purchased<earliest)continue;
+  const p=monthBucket(purchased),saving=savingsAt(purchased);if(!p)continue;
   const c=target&&base.uncertain?{bucket:"internal"}:base;
   if(c.uncertain||reviewReturns.has(r.id)){
    p.booked.rawMovement+=n;p.booked.count++;p.booked.uncertainCount++;p.booked.uncertainMovement+=n;p.booked.uncertainAbsolute+=Math.abs(n);p.booked.unresolvedMovement=(p.booked.unresolvedMovement||0)+n;
@@ -2156,7 +2166,7 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingS
   if(purchased<p.first)p.first=purchased;if(purchased>p.last)p.last=purchased;
  }
  const pending=historyPendingPurchases(state,archive,ledger,bank,asOf);
- for(const r of pending){if(r.date<reportingStart)continue;const p=monthBucket(r.date);p.booked.rawMovement+=r.amount;p.booked.spending-=r.amount;p.booked.count++;p.booked.pendingSpending=(p.booked.pendingSpending||0)-r.amount;}
+ for(const r of pending){if(r.date<earliest)continue;const p=monthBucket(r.date);if(!p)continue;p.booked.rawMovement+=r.amount;p.booked.spending-=r.amount;p.booked.count++;p.booked.pendingSpending=(p.booked.pendingSpending||0)-r.amount;}
  const balanceArchive={...archive,rows:(archive.rows||[]).filter(r=>!excluded.has(r.accountId))};
  const futureAtSnapshot=snapshot?calendarFutureMovement(state,balanceArchive,bank,snapshot.date):null;
  const balanceAt=date=>{
@@ -2168,20 +2178,29 @@ function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingS
  };
  const byBlock=new Map(blocks.map(b=>[b.month,b])),years=[];
  for(let year=firstYear;year<=currentYear;year++){
-  const from=String(year)+"-01-01"<reportingStart?reportingStart:String(year)+"-01-01",to=year===currentYear?asOf:String(year)+"-12-31",months=[];if(from>to)continue;
-  for(let m=monthIndex(from);m<=monthIndex(to);m++){
-   const month=monthAt(m),last=cycleDay(monthAt(m+1),-1),until=last<to?last:to,b=byBlock.get(month),p=byMonth.get(month);
-   const coveredFrom=validDate(b?.requestedFrom)?(b.requestedFrom>month?b.requestedFrom:month):null;
-   const coveredTo=validDate(b?.checkedThrough)?(b.checkedThrough<until?b.checkedThrough:until):null;
-   const covered=!!coveredFrom&&!!coveredTo&&coveredFrom<=coveredTo;
-   const complete=covered&&!globalInvalid&&!invalidDates.has(month)&&coversSpendingRange(blocks,month,until,monthAt,monthIndex,cycleDay);
+  const calendarFrom=String(year)+"-01-01"<reportingStart?reportingStart:String(year)+"-01-01",calendarTo=year===currentYear?asOf:String(year)+"-12-31",months=[];
+  const ranges=salaryMode?salaryRanges.filter(p=>p.month.startsWith(String(year))):Array.from({length:Math.max(0,monthIndex(calendarTo)-monthIndex(calendarFrom)+1)},(_,i)=>{const month=monthAt(monthIndex(calendarFrom)+i),last=cycleDay(monthAt(monthIndex(month)+1),-1);return {month,from:month,to:last<calendarTo?last:calendarTo};});
+  if(!ranges.length)continue;
+  const from=salaryMode?ranges[0].from:calendarFrom,to=salaryMode?ranges.at(-1).to:calendarTo;
+  for(const period of ranges){
+   const {month,from:periodFrom,to:until}=period,p=byMonth.get(month);
+   const segments=[];
+   for(let m=monthIndex(periodFrom);m<=monthIndex(until);m++){
+    const blockMonth=monthAt(m),blockEnd=cycleDay(monthAt(m+1),-1),b=byBlock.get(blockMonth);
+    if(!validDate(b?.requestedFrom)||!validDate(b?.checkedThrough))continue;
+    const start=[periodFrom,blockMonth,b.requestedFrom].sort().at(-1),end=[until,blockEnd,b.checkedThrough].sort()[0];
+    if(start<=end)segments.push({start,end});
+   }
+   const covered=segments.length>0,coveredFrom=segments[0]?.start,coveredTo=segments.at(-1)?.end;
+   const complete=covered&&!globalInvalid&&!invalidDates.has(month)&&coversSpendingRange(blocks,periodFrom,until,monthAt,monthIndex,cycleDay);
    const totals=covered||p?calendarAmounts(p?.booked||emptyBookedTotals(),p?.internalSavingsIn||0,p?.internalSavingsOut||0):null;
    const observedFrom=covered?(p&&p.first<coveredFrom?p.first:coveredFrom):p?.first||null;
    const observedTo=covered?(p&&p.last>coveredTo?p.last:coveredTo):p?.last||null;
    const closing=balanceAt(until);
-   months.push({month,from:month,to:until,coverageFrom:observedFrom,coverageTo:observedTo,complete,totals,closing:Number.isFinite(closing?.booked)?minor(closing.booked):null,closingSource:closing?.source||null});
+   months.push({month,from:periodFrom,to:until,coverageFrom:observedFrom,coverageTo:observedTo,complete,totals,closing:Number.isFinite(closing?.booked)?minor(closing.booked):null,closingSource:closing?.source||null});
   }
-  const known=months.filter(m=>m.totals!==null),complete=months.length>0&&months.every(m=>m.complete);
+  const expectedFirst=monthAt(monthIndex(calendarFrom)),contiguous=months.every((p,i)=>!i?p.month===expectedFirst:monthIndex(p.month)===monthIndex(months[i-1].month)+1&&cycleDay(months[i-1].to,1)===p.from);
+  const known=months.filter(m=>m.totals!==null),complete=months.length>0&&months.every(m=>m.complete)&&(!salaryMode||contiguous);
   const totals=known.length?Object.fromEntries(Object.keys(known[0].totals).map(k=>[k,known.reduce((n,m)=>n+m.totals[k],0)])):null;
   const opening=complete?balanceAt(cycleDay(from,-1)):null,closing=balanceAt(to);
   const future=closing?0:null;
@@ -2833,7 +2852,7 @@ async function spendingAction(u:string,input:any){
   }
   const report={...auditSnapshot(d.state,archive,ledger,info,range,bank,combined,view,analysis,moneyTrace,cash,closing,rawArchive.blocks,history,exportFrom,minor,privatePurchaseMask,financingKeys,internalKeySet,chooseSavingsAccount,spendCategories,spendProviders),accounting};
   if(input.scope==="current")return report;
-  const calendarHistory=calendarYearHistory(d.state,archive,ledger,today,analysis,bank);
+  const calendarHistory=calendarYearHistory(d.state,archive,ledger,today,analysis,bank,HISTORY_REPORTING_START,info);
   return {...report,calendarHistory:{...calendarHistory,years:calendarHistory.years.filter(y=>y.from>=exportFrom&&y.to<=range.to)}};
  }
  const limits=financeSettings(d.state).limits;
