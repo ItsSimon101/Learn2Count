@@ -321,7 +321,7 @@ body{background:var(--bg);color:var(--ink)}.card{border-radius:var(--radius);box
 </details></section><section id="settings" hidden><div class="heading"><h1>Indstillinger</h1></div><p id="financeSettingsStatus" class="status" role="status"></p><details class="card settings-group" id="settingsBank"><summary><span class="settings-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9 12 4l9 5M4 10h16M6 10v8m6-8v8m6-8v8M3 20h18"/></svg></span><span class="settings-label"><strong>Bank og konti</strong><small>Bankforbindelse, synkronisering og fælles konti</small></span><span class="settings-chevron" aria-hidden="true">›</span></summary><div class="settings-body"><div class="line"><div><strong>Bankforbindelse · Lån &amp; Spar</strong><p id="bankStatus" class="muted" role="status">Ikke forbundet</p></div><div class="actions"><button id="bankConnect" class="primary" hidden>Forbind</button><button id="bankDisconnect" hidden>Afbryd</button><button id="bankRefresh">Opdatér</button></div></div><div id="sharedSettingsContent"></div></div></details><details class="card settings-group" id="settingsPrivateAccounts"><summary><span class="settings-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></span><span class="settings-label"><strong>Private konti</strong><small>Simon · lønindtægter · adgangskodebeskyttet</small></span><span class="settings-chevron" aria-hidden="true">›</span></summary><div class="settings-body"><form id="privateSalaryForm" class="private-salary-form"><label for="privateSalaryPassword">Adgangskode</label><div class="actions"><input id="privateSalaryPassword" type="password" maxlength="72" autocomplete="off" placeholder="Indtast adgangskode" required><button id="privateSalaryUnlock" type="submit" class="primary">Lås op</button></div><p class="plan-note">Kun indbetalinger identificeret som løn på din private konto. Fællesregnskabet ændres ikke.</p></form><p id="privateSalaryStatus" class="status" role="status" aria-live="polite"></p><div id="privateSalaryContent" hidden></div></div></details><details class="card settings-group" id="settingsBudget"><summary><span class="settings-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9h18m-6 5h3"/></svg></span><span class="settings-label"><strong>Budget og regnskab</strong><small>Lønperioder, enkeltudgifter og økonomimål</small></span><span class="settings-chevron" aria-hidden="true">›</span></summary><div class="settings-body"><div class="line"><div><strong>Budgetcyklus</strong><p id="cycleStatus" class="muted" role="status">Henter indstilling…</p><div class="budget-controls"><select id="cycleMode" aria-label="Budgetcyklus"><option value="calendar">Kalendermåned</option><option value="salary">Lønningsdag til lønningsdag</option></select><select id="cycleSalary" aria-label="Vælg lønaftale" hidden></select><button id="cycleSave" disabled>Gem</button></div></div></div><div id="financeSettingsContent"><p class="muted">Henter indstillinger…</p></div></div></details><details class="card settings-group" id="settingsPrivacy"><summary><span class="settings-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></span><span class="settings-label"><strong>Privatliv</strong><small>Administration af skjulte køb</small></span><span class="settings-chevron" aria-hidden="true">›</span></summary><div class="settings-body"><div id="privacySettingsContent"></div></div></details><details class="card settings-group" id="settingsAppearance"><summary><span class="settings-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg></span><span class="settings-label"><strong>Udseende</strong><small>Tema og installation</small></span><span class="settings-chevron" aria-hidden="true">›</span></summary><div class="settings-body"><div class="line"><div><strong>Farvetema</strong></div><select id="theme2" aria-label="Farvetema"><option value="light">Lyst</option><option value="dark">Mørkt</option><option value="system">Følg system</option></select></div><div class="line"><div><strong>Installér på telefon</strong><p class="muted">Brug browserens menu → Føj til hjemmeskærm.</p></div><button id="install" hidden>Installér</button></div></div></details><details class="card settings-group" id="settingsData"><summary><span class="settings-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></svg></span><span class="settings-label"><strong>Data og avanceret</strong><small>Eksport, udvikleraudit og finansiering</small></span><span class="settings-chevron" aria-hidden="true">›</span></summary><div class="settings-body"><div class="line"><div><strong>Eksportér regnskab</strong></div><button id="export" class="primary">Hent CSV</button></div><div class="line"><div style="width:100%"><details><summary class="panel-summary">Udvikleraudit · del regnskabsdata</summary><p class="muted">Genererer en læsebeskyttet rapport til fejlfinding med eksakte beløb i øre. Kun fælles konti; private køb samles uden detaljer. Ingen banknøgler, kontonumre eller rå banktekster. Filen indeholder følsomme beløb og deles kun, hvis du selv vælger at uploade den.</p><div class="budget-controls"><select id="auditScope" aria-label="Auditperiode"><option value="current">Aktuel budgetperiode</option><option value="year">Seneste 12 kalendermåneder</option><option value="merchants">Øvrigt · virksomheder til kategorisering</option></select><button id="auditExport">Hent auditfil</button></div><p id="auditStatus" class="muted" role="status"></p></details></div></div><div id="advancedSettingsContent"></div><details class="agreement-detail" id="bankPanel"><summary class="panel-summary">Manuel bankimport</summary><section id="bank"><div class="heading"><div class="monthnav"><select id="bankMonth" aria-label="Måned"></select><button id="bankFetch" class="primary">Hent posteringer</button></div></div><p id="importStatus" class="status" role="status" aria-live="polite"></p><section class="card" id="importRows" hidden></section></section></details></div></details><details class="card settings-group" id="settingsAccount"><summary><span class="settings-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg></span><span class="settings-label"><strong>Din konto</strong><small>Login og konto</small></span><span class="settings-chevron" aria-hidden="true">›</span></summary><div class="settings-body"><div class="line"><div><p id="accountEmail" class="muted"></p></div><button id="logout" hidden>Log ud</button></div></div></details><p class="muted budget-small" style="text-align:center;margin:16px">Learn2Count · 3.8.0</p></section>
 </section></main>
 <div id="toast" class="toast" hidden><span>Post slettet</span><button id="undo">Fortryd</button><button id="dismiss" aria-label="Luk">×</button></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script><script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script><script src="/history-ui.js"></script><script src="/raw-bank-ui.js"></script><script>
 "use strict";
 const URL_DB="https://xytmvukjbzejqznzmnvb.supabase.co", KEY_DB="sb_publishable_4P1QwyR4fASzDylmmI0j9g_fVURA-XH";
 const $=id=>document.getElementById(id);
@@ -351,89 +351,7 @@ function applyLocal(op){if(op.action==="insert"&&op.row.month===month){if(!rows.
 async function load(target=null){if(!user||recovering)return;const uid=user.id,token=++loadToken;busy=true;status("Synkroniserer…");try{await flushQueue(uid);if(user?.id!==uid||token!==loadToken)return;const c=await sync();const wanted=target||c;const [h,initial]=await Promise.all([fetchHistory(),fetchRows(wanted)]);const m=h.some(x=>x.month===wanted)?wanted:c;const data=m===wanted?initial:await fetchRows(m);if(token!==loadToken||user?.id!==uid)return;current=c;history=h;month=m;rows=data;editing=null;render();status("Alt er gemt");}catch(e){if(token===loadToken){let n=0;try{n=pendingOps(uid).length;}catch{}status(n?n+" ændringer gemt lokalt – afventer synkronisering":"Kunne ikke synkronisere: "+e.message,true,()=>load(target));}}finally{if(token===loadToken){busy=false;updateNav();updateManualPanel();warmSchedule();}}}
 const due=r=>r.due!==false;const cadenceLabel=n=>Number(n)===3?"Kvartalsvis":Number(n)===12?"Årligt":"Månedligt";const typeLabel=k=>k==="income"?"Indtægt":k==="savings"?"Opsparing":"Udgift";function totals(list){return list.reduce((t,r)=>{if(!due(r))return t;if(r.confirmed)t[r.kind]+=cents(r.amount);else t.pending++;return t;},{income:0,expense:0,savings:0,pending:0});}
 function updateNav(){const idx=history.findIndex(x=>x.month===month);$("previous").disabled=busy||idx<0||idx===history.length-1;$("next").disabled=busy||idx<=0;$("today").disabled=busy||month===current;}
-let rawData=null,rawGeneration=0,rawBusy=false;
-function clearRawBank(){
- delete warmAt.rawdata;delete warmAttempt.rawdata;rawGeneration++;rawData=null;rawBusy=false;
- $("rawContent").replaceChildren();$("rawStatus").textContent="";$("rawRefresh").disabled=false;
-}
-const rawDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)?d.split("-").reverse().join("."):"—";
-const rawMoney=(n,c="DKK")=>Number.isSafeInteger(n)?money(n)+(c&&c!=="DKK"?" "+c:""):"—";
-const rawStatusLabel=s=>({BOOK:"Bogført",PDNG:"Foreløbig",HOLD:"Reserveret",SCHD:"Planlagt",CNCL:"Annulleret",RJCT:"Afvist",OTHR:"Øvrig status"}[s]||"Ukendt status");
-function rawPlacementHtml(r){
- if(r.hidden)return "";
- const p=r.placement;
- if(!p||!r.id&&!p.options?.length)return "";
- const opts=p.options||[];
- const groups=[["Indtægter",opts.filter(o=>o.value==="extra-income"||o.label.startsWith("Fast indtægt"))],["Øvrige bevægelser",opts.filter(o=>["released-savings","gift","internal-transfer","other-receipt"].includes(o.value))],["Personlige bidrag",opts.filter(o=>o.label.startsWith("Personligt bidrag"))],["Budget",opts.filter(o=>o.value==="single"||o.value==="nonspending"||o.label.startsWith("Fast udgift"))],["Forbrug",opts.filter(o=>o.value.startsWith("category:"))],["Nulstil",opts.filter(o=>o.value==="default")]];
- const options=groups.filter(g=>g[1].length).map(([label,rows])=>'<optgroup label="'+safe(label)+'">'+rows.map(o=>'<option value="'+safe(o.value)+'">'+safe(o.label.replace(/^Forbrug · |^Personligt bidrag · |^Fast indtægt · |^Fast udgift · /,""))+'</option>').join("")+'</optgroup>').join("");
- return '<div class="raw-placement">'+(opts.length?'<label class="ux-field-label">Ændr placering</label>':"")+(opts.length?'<details><summary class="raw-bank-meta">Ændr placering</summary><div class="raw-assign-controls"><select aria-label="Placering" data-raw-choice><option value="">Vælg placering</option>'+options+'</select><button type="button" data-raw-assign="'+safe(r.id)+'" disabled>Gem</button><label class="ux-raw-name" hidden>Navn<input data-raw-name maxlength="100" value="'+safe((r.text||"").slice(0,100))+'" placeholder="Navn på posten"></label></div></details>':"")+'</div>';
-}
-async function rawAssignClick(b){
- if(!user||rawBusy||!rawData)return;if(budgetBusy||spendBusy||planSaving||planBusy||bankSyncActive||queuedSync){const msg="Regnskabet opdateres. Du kan gemme placeringen, når det er færdigt.";const out=b.closest("dialog")?.querySelector(".ux-row-feedback");if(out)out.textContent=msg;else $("rawStatus").textContent=msg;return;}
- const v=b.closest(".raw-assign-controls")?.querySelector("[data-raw-choice]")?.value;
- if(!v)return;
- const id=b.dataset.rawAssign,category=v.startsWith("category:")?v.slice(9):null,kind=category?"category":v;
- let name=null;
- if(kind==="extra-income"||kind==="single"){const field=b.closest(".raw-assign-controls")?.querySelector("[data-raw-name]");name=field?.value.trim()||null;}
- const uid=user.id,g=rawGeneration,dialog=b.closest("dialog"),feedback=dialog?.querySelector(".ux-row-feedback");
- if(feedback)feedback.textContent="Gemmer…";
- rawWriteBusy=true;rawBusy=true;b.disabled=true;$("rawRefresh").disabled=true;$("rawStatus").textContent="Gemmer placering…";
- try{
-  const result=await bankCall("raw_bank_assign",{id,kind,category,name});
-  if(user?.id!==uid)return;
-  if(g!==rawGeneration)return;warmInvalidate(["budget","spending","planning","rawdata"]);uxGlance=null;
-  let syncFailed=false;if(result.needsSync)queueBankSync({months:1});
-  if(user?.id!==uid||g!==rawGeneration)return;
-  const q=$("rawSearch")?.value||"";
-  if(dialog?.open)dialog.close();rawWriteBusy=false;rawBusy=false;const refreshed=await openRawBank();
-  if(!refreshed&&user?.id===uid&&page==="rawdata")$("rawStatus").textContent="Placering gemt, men rådata kunne ikke opdateres. Hent fra banken igen.";
-  if(user?.id===uid&&page==="rawdata"&&rawGeneration===g+1&&rawData&&refreshed){const search=$("rawSearch");if(search&&q){search.value=q;search.oninput?.();}$("rawStatus").textContent=syncFailed?"Placering gemt. Synkronisér Budget for at opdatere regnskabet.":result.waiting?"Placering gemt · anvendes ved import.":"Placering gemt i regnskabet.";}
- }catch(e){if(user?.id===uid&&g===rawGeneration){const message=e.message||"Kunne ikke gemme placeringen.";$("rawStatus").textContent=message;if(feedback)feedback.textContent=message;}}
- finally{if(user?.id===uid){rawWriteBusy=false;if(g===rawGeneration){rawBusy=false;b.disabled=false;$("rawRefresh").disabled=false;}warmSchedule();}}
-}
-function rawBankRowHtml(r){
- const cls=r.amount===null||r.hidden||r.excludedPendingLoan?"muted":r.amount<0?"negative":"positive",label=r.hidden?"Skjult køb":r.text||"Ingen banktekst";
- const date=rawDate(r.booking||r.transaction||r.value),status=r.status==="BOOK"?"":rawStatusLabel(r.status);
- const search=r.hidden?"skjult køb":[label,r.status,r.booking,r.transaction,r.value,rawDate(r.booking),rawDate(r.transaction),r.placement?.label,Number.isSafeInteger(r.amount)?String(Math.abs(r.amount)/100):""].join(" ").toLocaleLowerCase("da-DK");
- const amount=r.hidden?"•••":(r.amount>0?"+":"")+safe(rawMoney(r.amount,r.currency));
- const placement=r.hidden?"":r.placement?(r.placement.label+(r.placement.waiting?" · afventer import":"")):"Afventer import";
- return '<details class="raw-record ux-row-sheet" data-raw-search="'+safe(search)+'"><summary><div><div class="raw-description">'+safe(label)+'</div><div class="raw-bank-meta">'+safe(date+(status?" · "+status:"")+(placement?" · "+placement:""))+'</div></div><strong class="raw-detail-amount '+cls+'">'+amount+'</strong></summary><div class="agreement-body">'+(r.hidden?"":rawPlacementHtml(r))+'<details class="agreement-detail"><summary class="panel-summary">Bankoplysninger</summary><div class="evidence-row"><span>Status</span><strong>'+safe(rawStatusLabel(r.status))+(r.status?" · "+safe(r.status):"")+'</strong></div><div class="evidence-row"><span>Transaktionsdato</span><strong>'+rawDate(r.transaction)+'</strong></div><div class="evidence-row"><span>Bogføringsdato</span><strong>'+rawDate(r.booking)+'</strong></div><div class="evidence-row"><span>Valør</span><strong>'+rawDate(r.value)+'</strong></div>'+(!r.hasReference&&!r.hidden?'<p class="muted">Intet stabilt bank-ID.</p>':"")+(!r.hidden&&r.balanceAfter?'<div class="evidence-row"><span>Saldo efter postering</span><strong>'+safe(rawMoney(r.balanceAfter.amount,r.balanceAfter.currency))+'</strong></div>':"")+'</details></div></details>';
-}
-function rawBankGroupHtml(g){
- const labels={all:"Kontoudtog",PDNG:"Foreløbige posteringer",HOLD:"Reservationer",SCHD:"Planlagte posteringer"};
- const rows=g.rows||[];
- if(g.key!=="all"&&g.ok&&!rows.length)return "";
- return '<details class="agreement-detail raw-group"'+(g.key==="all"?" open":"")+'><summary class="panel-summary">'+safe(labels[g.key]||g.key)+' · '+rows.length+'</summary>'+(!g.ok?'<p class="muted budget-small">'+safe((g.partial?"Ufuldstændig hentning: ":"Ikke tilgængelig: ")+(g.reason||"Ukendt bankfejl"))+'</p>':"")+(rows.length?'<div class="raw-bank-list">'+rows.map(rawBankRowHtml).join("")+'</div>':g.ok?'<p class="muted budget-small">Ingen posteringer returneret.</p>':"")+'</details>';
-}
-function rawBankAccountHtml(a){
- const b=a.balances||{},metric=(label,v)=>'<div class="raw-balance"><div class="label">'+safe(label)+'</div><strong>'+safe(rawMoney(v?.amount))+'</strong><div class="raw-bank-meta">'+(v?.date?rawDate(v.date):"")+'</div></div>';
- const more=b.values?.length?'<details class="agreement-detail"><summary class="panel-summary">Alle saldotyper fra banken</summary>'+b.values.map(v=>'<div class="evidence-row"><span>'+safe(v.type||"Ukendt")+' · '+rawDate(v.date)+'</span><strong>'+safe(rawMoney(v.money?.amount,v.money?.currency))+'</strong></div>').join("")+'</details>':"";
- return '<div class="card budget-pad raw-account"><div class="sectionhead"><h2>'+safe(a.name)+(a.isSavings?" · Opsparing":"")+'</h2></div><div class="raw-balances">'+metric("Bogført saldo",b.booked)+metric("Disponibel saldo",b.available)+'</div>'+(!b.ok?'<p class="muted budget-small">'+safe(b.reason||"Saldo ikke tilgængelig.")+'</p>':"")+more+(a.groups||[]).map(rawBankGroupHtml).join("")+'</div>';
-}
-function renderRawBank(d){
- if(!d)return "";
- return '<div class="sectionhead"><div><strong>'+rawDate(d.from)+' – '+rawDate(d.to)+'</strong></div></div><input id="rawSearch" class="raw-search" type="search" placeholder="Søg efter beløb, dato eller banktekst" aria-label="Søg i rådata">'+(d.unidentified?'<p class="muted budget-small">'+Number(d.unidentified)+' konto kunne ikke identificeres sikkert og er ikke vist.</p>':"")+(d.accounts?.length?d.accounts.map(rawBankAccountHtml).join(""):'<p class="muted">Ingen identificerede fælleskonti.</p>')+'<details class="card budget-pad ux-editor"><summary>Om bankoplysningerne</summary><p class="muted">Statusforespørgsler kan vise samme postering som kontoudtoget. De summeres ikke. Fremtidige bogføringsdatoer vises, når banken returnerer dem.</p></details>';
-}
-async function openRawBank(){
- if(!user||rawBusy)return;
- const uid=user.id,g=++rawGeneration,epoch=warmEpoch,revision=rawRevision;warmAttempt.rawdata=Date.now();rawBusy=true;$("rawRefresh").disabled=true;
- if(!rawData)$("rawContent").replaceChildren();$("rawStatus").textContent="Henter direkte fra banken…";
- const active=()=>user?.id===uid&&rawGeneration===g&&warmEpoch===epoch;
- let timer;
- try{
-  const d=await Promise.race([bankCall("raw_bank_status"),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Banken svarer ikke i tide. Prøv igen.")),90000);})]);
-  if(!active()||revision!==rawRevision)return;
-  if($("rawContent").querySelector(".ux-row-dialog[open]")){delete warmAt.rawdata;return;}
-  const q=$("rawSearch")?.value||"";rawData=d;warmMark("rawdata");$("rawContent").innerHTML=renderRawBank(d);
-  $("rawStatus").textContent=d.checkedAt?"Hentet "+new Date(d.checkedAt).toLocaleString("da-DK"):"";
-  const search=$("rawSearch");if(search)search.oninput=()=>{
-   const q=search.value.trim().toLocaleLowerCase("da-DK").replace(",",".");
-   $("rawContent").querySelectorAll("[data-raw-search]").forEach(r=>{r.hidden=!!q&&!r.dataset.rawSearch.includes(q);if(q&&!r.hidden){const p=r.closest(".raw-group");if(p)p.open=true;}});
-  };
-  if(search&&q){search.value=q;search.oninput?.();}return true;
- }catch(e){if(active())$("rawStatus").textContent=e.message||"Kunne ikke hente rådata.";}
- finally{clearTimeout(timer);if(active()){rawBusy=false;$("rawRefresh").disabled=false;warmSchedule();}}
-}
+
 $("rawRefresh").onclick=()=>{delete warmAt.rawdata;delete warmAttempt.rawdata;if(!rawBusy&&!bankSyncActive&&!queuedSync)openRawBank();else warmSchedule();};
 $("rawContent").addEventListener("click",e=>{const b=e.target.closest("[data-raw-assign]");if(b)rawAssignClick(b);});
 $("rawContent").addEventListener("change",e=>{if(!e.target.matches("[data-raw-choice]"))return;const el=e.target.closest(".raw-assign-controls");el.querySelector("[data-raw-assign]").disabled=!e.target.value;el.querySelector(".ux-raw-name").hidden=!["extra-income","single"].includes(e.target.value);});
@@ -510,172 +428,7 @@ $("ledger").addEventListener("keydown",e=>{if(e.key==="Escape"&&editing&&!busy){
 $("undo").onclick=()=>{if(!deleted||busy)return;const r=deleted;mutate({action:"insert",row:writable(r)},()=>{deleted=null;$("toast").hidden=true;});};$("dismiss").onclick=()=>{deleted=null;$("toast").hidden=true;};
 function go(offset){if(busy)return;const idx=history.findIndex(x=>x.month===month),dest=history[idx+offset];if(dest){editing=null;load(dest.month);}}
 $("previous").onclick=()=>go(1);$("next").onclick=()=>go(-1);$("today").onclick=()=>{if(!busy)load();};
-function globalHistory(){return history;}
 
-// Historical results are balance snapshots, not cash-flow totals.
-function periodBalanceResult(p,budget){
- const b=p.closingBalance;
- if(!Number.isFinite(b?.free)||typeof b.date!=="string")return null;
- return (p.open?b.date>=p.from&&b.date<=p.to:b.date===p.to)?cents(b.free):null;
-}
-function historySaldoLabel(r){
- return r.open?"Bogført nu":r.closingBalance?.estimated?"Beregnet saldo":"Slutsaldo";
-}
-function historyReportingAmounts(p){
- // Historical household flows cover every included shared account, regardless of its present role.
- // Protected savings affect the current spendable balance, not whether an old receipt was income.
- const a=p.household||p;
- const income=cents(a.income||0),expense=cents(a.expense||0),spending=cents(a.spending||0),savings=cents(a.savings||0),gifts=cents(a.gifts||0),otherReceipts=cents(a.otherReceipts||0),releasedCapital=cents(a.releasedCapital||0);
- return {income,expense,spending,savings,gifts,otherReceipts,releasedCapital,receipts:income+gifts+otherReceipts+releasedCapital,flowNet:income+gifts+otherReceipts-expense-spending-savings};
-}
-function historyBreakdown(budget,manual){
- if(!budget)return [];
- const actual=budget.bankHistory?.periods||[];
- if(budget.spendingEnabled||actual.length){
-  // Never splice approved budget estimates or manual calendar months into bank periods.
-  return actual.slice().sort((a,b)=>b.month.localeCompare(a.month)).map(p=>{const a=historyReportingAmounts(p);return {...p,income:a.income/100,expense:a.expense/100,spending:a.spending/100,savings:a.savings/100,gifts:a.gifts/100,otherReceipts:a.otherReceipts/100,releasedCapital:a.releasedCapital/100,receipts:a.receipts/100,period:p,hasLedger:true,bankBased:true,spendingKnown:Number.isFinite((p.household||p).spending),spendingComplete:!!p.complete&&p.classificationDifference===0&&!(p.household||p).uncertainCount&&p.reconciliationDifference===0,net:periodBalanceResult(p,budget),flowNet:a.flowNet};});
- }
- return (budget.history||manual||[]).slice().sort((a,b)=>b.month.localeCompare(a.month)).map(p=>({...p,hasLedger:true,bankBased:false,spendingKnown:false,spendingComplete:false,net:null}));
-}
-
-function historyBankHtml(budget,selected){
- const bank=budget?.bankHistory;if(!bank||bank.balance==null)return "";
- const actual=selected.filter(h=>h.bankBased),movement=actual.reduce((n,h)=>n+cents(h.rawMovement),0),result=actual.reduce((n,h)=>n+(h.flowNet??0),0),otherCredits=actual.reduce((n,h)=>n+cents(h.otherReceipts||0),0),otherDebits=actual.reduce((n,h)=>n+cents(h.otherDebits),0);
- const line=(label,amount)=>'<div class="evidence-row"><span>'+safe(label)+'</span><strong>'+money(amount)+'</strong></div>';
- const free=bank.freeBalance,display=free==null?bank.balance:free;
- let h='<div class="card budget-pad"><div class="sectionhead"><div><h2>'+(free==null?"Bogført banksaldo":"Bogført banksaldo uden opsparing")+'</h2><p class="muted">'+safe(bank.asOf.split("-").reverse().join("."))+' · '+(free==null?"Opsparing endnu ikke identificeret":"Bogført saldo efter beskyttet opsparing")+'</p></div><strong class="'+(display<0?"negative":"positive")+'">'+money(cents(display))+'</strong></div>';
- if(actual.length){h+='<details class="agreement-detail"><summary class="panel-summary">Sådan hænger historikken sammen</summary><p class="muted">Periodens nettoindtægt minus udgifter er ikke det samme som saldoen. Indbetalinger omfatter også øvrige eksterne indbetalinger, mens udgifter omfatter øvrige udbetalinger uden for almindeligt forbrug. Særligt udeladte posteringer indgår ikke i periodens resultat.</p>'+line("Øvrige indbetalinger (medregnet)",otherCredits)+line("Øvrige udbetalinger (medregnet)",-otherDebits)+line("Nettoregnskab i gemte bankperioder",result)+line("Øvrige bankbevægelser og periodisering",movement-result)+line("Bogførte bevægelser i perioden",movement)+line("Fremtidigt daterede bevægelser i banksaldoen",actual.reduce((n,h)=>n+cents(h.futureMovement||0),0));
- if(bank.opening!=null&&actual.length===bank.periods.length){h+=line("Beregnet startsaldo",cents(bank.opening))+line("Bogført slutsaldo",cents(bank.balance))+'<p class="muted">Startsaldoen er beregnet fra den gemte saldo og posteringerne, ikke selvstændigt verificeret.</p>';}
- h+='</details>';}
- return h+'</div>';
-}
-function historyAnnualReconciliation(rows,net,hasNet,bankHistory){
- if(!hasNet||!rows.length||!rows.every(h=>h.bankBased&&Number.isFinite(h.rawMovement)))return "";
- const movement=rows.reduce((n,h)=>n+cents(h.rawMovement),0),adjustment=movement-net;
- const allPeriods=bankHistory?.periods||[],same=rows.length===allPeriods.length&&allPeriods.every(p=>rows.some(r=>r.month===p.month)),opening=same&&bankHistory.opening!=null?cents(bankHistory.opening):null,closing=opening===null?null:opening+movement;
- const line=(label,n)=>'<div class="evidence-row"><span>'+safe(label)+'</span><strong class="'+(n<0?"negative":"")+'">'+money(n)+'</strong></div>';
- return '<details class="agreement-detail" style="margin-top:8px;text-align:left"><summary class="panel-summary">Afstem resultat</summary><p class="muted budget-small">Resultatet omfatter det almindelige regnskab samt eventuelle manuelle udligninger. Bankens nettobevægelse omfatter alle faktiske posteringer.</p>'+line("Periodernes resultat",net)+line("Øvrige bevægelser",adjustment)+line("Nettobevægelse i banken",movement)+(opening===null?"":line("Beregnet startsaldo",opening)+line("Bogført slutsaldo",closing))+'<p class="muted budget-small">Nettobevægelsen er ændringen i saldoen, ikke den nuværende saldo. Beløbene bygger på de gemte perioder.</p></details>';
-}
-
-function renderHistoryBalance(d){
- const b=d?.sharedBalanceSplit,h=d?.bankHistory;
- const total=Number.isFinite(b?.current)&&Number.isFinite(b?.savings)?cents(b.current)+cents(b.savings):Number.isFinite(h?.balance)?cents(h.balance):null;
- $("historySharedSavings").textContent=yearMoney(Number.isFinite(b?.savings)?cents(b.savings):null);
- $("historyCurrentSaldo").textContent=yearMoney(total);
- $("historyCurrentSaldo").className="money "+yearColor(total);
- $("historyBalanceDate").textContent=Number.isSafeInteger(total)&&(b?.asOf||h?.asOf)?"Bank pr. "+yearDate(b?.asOf||h.asOf):"Afventer banksaldo";
-}
-function resultChartHtml(rows,comparable,selected){
- if(!rows.length)return '<p class="muted">Ingen kendte periodesaldi.</p>';
- const avg=comparable.length?Math.round(comparable.reduce((n,r)=>n+r.net,0)/comparable.length):null;
- const max=Math.max(1,...rows.map(r=>Math.abs(r.net)),Math.abs(avg||0)),y=n=>50-n/max*39;
- const signed=n=>(n>0?"+":"")+money(n),compact=n=>(n>0?"+":"")+new Intl.NumberFormat("da-DK",{maximumFractionDigits:0}).format(n/100);
- return '<div class="result-scroll"><div class="result-plot" style="--months:'+rows.length+'"><div class="result-axis"></div>'+(avg!==null?'<div class="result-average" style="top:'+y(avg)+'%" title="Gennemsnit '+safe(signed(avg))+'"></div>':"")+rows.map(r=>{
-  const n=r.net,top=Math.min(50,y(n)),height=Math.max(.6,Math.abs(y(n)-50)),label=titleMonth(r.month).split(" ")[0].slice(0,3);
-  return '<button class="result-month '+(r.month===selected?"selected":"")+(r.open||!r.spendingComplete?" provisional":"")+'" data-result-month="'+safe(r.month)+'" aria-pressed="'+(r.month===selected)+'" aria-label="'+safe(titleMonth(r.month)+": "+signed(n)+(r.open||!r.spendingComplete?" · Foreløbig":""))+'"><span class="result-number '+(n<0?"negative":"positive")+'" style="top:'+ (n>=0?Math.max(0,top-9):Math.min(92,top+height+1))+'%">'+safe(compact(n))+'</span><span class="result-bar '+(n<0?"loss":"gain")+'" style="top:'+top+'%;height:'+height+'%"></span><span class="result-month-label">'+safe(label)+(r.open||!r.spendingComplete?"*":"")+'</span></button>';
- }).join("")+'</div></div><div class="result-legend"><span><i class="gain"></i> Positiv saldo</span><span><i class="loss"></i> Negativ saldo</span>'+(avg!==null?'<span><i class="average"></i> Gns. afsluttede</span>':"")+(rows.some(r=>r.open||!r.spendingComplete)?'<span>* Foreløbig / løbende</span>':"")+'</div>';
-}
-function resultDetailHtml(r){
- if(!r)return "";
- const metric=(label,n,cls="")=>'<div><small>'+safe(label)+'</small><strong class="'+cls+'">'+(Number.isFinite(n)?money(n):"—")+'</strong></div>';
- const accountRows=(r.closingBalance?.accounts||[]).filter(a=>!a.isSavings);
- const accounts=accountRows.length>1?'<details class="budget-small"><summary class="muted">Saldo pr. betalingskonto</summary><div class="result-detail-grid">'+accountRows.map((a,i)=>metric("Betalingskonto "+(i+1),cents(a.amount),a.amount<0?"negative":"positive")).join("")+'</div></details>':"";
- return '<div class="sectionhead"><div><strong>'+safe(titleMonth(r.month))+'</strong><p class="muted budget-small">'+safe(r.period?cycleLabel(r.period):"")+(r.open||!r.spendingComplete?" · Foreløbigt":"")+'</p></div><button data-result-budget="'+safe(r.month)+'">Åbn budget</button></div><div class="result-detail-grid">'+metric("Indtægter",cents(r.income),"positive")+metric("Øvrige indbetalinger",cents(r.otherReceipts||0)+cents(r.gifts||0)+cents(r.releasedCapital||0),"positive")+metric("Udgifter",cents(r.expense),"negative")+metric("Nettoopsparing",cents(r.savings||0),"saving")+metric("Forbrug",cents(r.spending),"negative")+metric("Periodens nettoresultat",r.flowNet,r.flowNet<0?"negative":"positive")+metric(historySaldoLabel(r),r.net,r.net<0?"negative":"positive")+'</div>'+accounts;
-}
-function calendarReports(budget){
- const report=budget?.calendarHistory;
- return report?.basis==="calendar-booked-v4"&&report.unit==="øre"&&Array.isArray(report.years)?report.years:null;
-}
-function documentedYears(budget){
- return (calendarReports(budget)||[]).filter(y=>y.from>="2026-12-01"&&(y.totals!=null||Number.isSafeInteger(y.bank?.closing))).map(y=>y.year).sort().reverse();
-}
-function calendarYearData(budget,year){
- return calendarReports(budget)?.find(y=>y.year===year)||null;
-}
-function yearMoney(n){return Number.isSafeInteger(n)?money(n===0?0:n):"—";}
-function yearSigned(n){return Number.isSafeInteger(n)?(n>0?"+":"")+yearMoney(n):"—";}
-function yearNegative(n){return Number.isSafeInteger(n)?-n:null;}
-function yearColor(n,positive=false){return !Number.isSafeInteger(n)?"muted":n<0?"negative":n>0&&positive?"positive":"";}
-function yearDate(d){return d?d.split("-").reverse().join("."):"—";}
-function yearMonthName(m,short=false){const names=["JAN","FEB","MAR","APR","MAJ","JUN","JUL","AUG","SEP","OKT","NOV","DEC"];return short?names[Number(m.slice(5,7))-1]:titleMonth(m).split(" ")[0];}
-function yearLine(label,n,opts={}){
- return '<div class="year-line'+(opts.total?' total':'')+'"><span>'+safe(label)+'</span><strong class="money '+(opts.savings&&Number.isSafeInteger(n)?"year-savings-value":yearColor(n,!!opts.signed))+'">'+safe(opts.signed?yearSigned(n):yearMoney(n))+'</strong></div>';
-}
-function yearChartHtml(months){
- if(!months.some(m=>m.totals))return '<p class="muted" style="margin-top:12px">Ingen bogførte månedstal endnu.</p>';
- const numbers=months.flatMap(m=>m.totals?[m.totals.income,m.totals.totalExpense]:[]).filter(Number.isSafeInteger);
- const max=Math.max(0,...numbers),min=Math.min(0,...numbers),span=max-min||1,zero=max/span*100;
- const axis=n=>new Intl.NumberFormat("da-DK",Math.abs(n)<10000000?{maximumFractionDigits:0}:{notation:"compact",maximumFractionDigits:1}).format(n/100);
- const ticks=[...(max>0?[{n:max,y:0}]:[]),{n:0,y:zero},...(min<0?[{n:min,y:100}]:[])];
- const bar=(n,cls)=>Number.isSafeInteger(n)&&n!==0?'<i class="year-chart-bar '+cls+'" style="top:'+Math.min(zero,(max-n)/span*100)+'%;height:'+Math.abs(n)/span*100+'%"></i>':'<i class="year-chart-bar" style="height:0"></i>';
- return '<div class="year-chart-legend"><span><i class="income"></i>Indtægter (netto)</span><span><i class="expense"></i>Udgifter</span><span>kr.</span></div><div class="year-chart" aria-hidden="true" style="--zero:'+zero+'%"><div class="year-chart-axis">'+ticks.map(t=>'<span style="top:'+t.y+'%">'+safe(axis(t.n))+'</span>').join("")+'</div><div class="year-chart-months'+(months.length>=10?' dense':'')+'" style="--months:'+months.length+'">'+months.map(m=>'<div class="year-chart-month'+(!m.complete?' partial':'')+'"><div class="year-chart-plot">'+(m.totals?'<div class="year-chart-pair">'+bar(m.totals.income,"income")+bar(m.totals.totalExpense,"expense")+'</div>':'<span class="year-chart-missing">–</span>')+'</div><div class="year-chart-month-label">'+safe(yearMonthName(m.month,true))+(!m.complete&&m.totals?'*':'')+'</div></div>').join("")+'</div></div>'+(months.some(m=>!m.complete&&m.totals)?'<p class="muted budget-small">* Delvise månedstal</p>':'');
-}
-function yearMonthRowsHtml(months,openMonths){
- if(!months.length)return "";
- const metric=(label,n,cls,sign=false)=>'<span class="'+cls+'"><small>'+label+'</small><strong class="money '+yearColor(n,sign)+'">'+safe(sign?yearSigned(n):yearMoney(n))+'</strong></span>';
- return '<div class="year-month-list"><div class="year-month-head year-month-header" aria-hidden="true"><span class="year-month-name">Måned</span><span>Indtægter (netto)</span><span>Udgifter</span><span>Saldo</span><span></span></div>'+months.map(m=>{
-  const label=yearMonthName(m.month,true),t=m.totals;
-  const monthEnd=new Date(Date.UTC(Number(m.month.slice(0,4)),Number(m.month.slice(5,7)),0)).toISOString().slice(0,10);
-  const state=!m.complete?"Delvis":m.to<monthEnd?"Til "+yearDate(m.to).slice(0,5):"";
-  if(!t||m.complete&&t.count===0&&!Number.isSafeInteger(m.closing))return '<div class="year-month-head year-month-missing"><span class="year-month-name">'+label+'</span><span class="missing">'+(t?"Ingen posteringer":"Mangler data")+'</span></div>';
-  return '<details class="year-month" data-calendar-month="'+safe(m.month)+'" '+(openMonths.has(m.month)?'open':'')+'><summary class="year-month-head" aria-label="'+safe(yearMonthName(m.month)+", indtægter "+yearMoney(t.income)+", udgifter "+yearMoney(yearNegative(t.totalExpense))+", saldo "+yearMoney(m.closing)+(state?", "+state:""))+'"><span class="year-month-name">'+label+(state?'<span class="year-month-state">'+safe(state)+'</span>':'')+'</span>'+metric("Indtægter (netto)",t.income,"year-month-income")+metric("Udgifter",yearNegative(t.totalExpense),"year-month-expense")+metric("Saldo",m.closing,"year-month-result")+'</summary><div class="year-month-detail">'+(t.incomeReturns?yearLine("Heraf tilbageførte bidrag",-t.incomeReturns):"")+yearLine("Øvrige indbetalinger",t.otherReceipts,{signed:true})+yearLine("Faste og øvrige udgifter",yearNegative(t.expense))+yearLine("Rådighedsbeløb",t.allowance,{total:true})+yearLine("Fratræk opsparing",yearNegative(t.savings),{savings:true})+yearLine("Forbrug",yearNegative(t.spending))+(t.pendingSpending?yearLine("Heraf køb afventer bogføring",yearNegative(t.pendingSpending)):"")+yearLine("Tilbage efter opsparing og forbrug",t.result,{signed:true})+yearLine("Månedens bevægelser",t.movement,{signed:true})+yearLine("Saldo pr. "+yearDate(m.to)+(m.closingSource!=="bank-snapshot"&&Number.isSafeInteger(m.closing)?" (beregnet)":""),m.closing,{total:true})+(!m.complete?'<p class="muted budget-small">Dækker '+yearDate(m.coverageFrom)+' – '+yearDate(m.coverageTo)+'</p>':'')+(t.difference!==0||t.uncertainCount>0?'<p class="year-notice">Posteringer kræver gennemgang.</p>':'')+'</div></details>';
- }).join("")+'</div>';
-}
-function renderCalendarYear(y,loaded){
- const t=y?.totals,b=y?.bank,amount=(id,n,positive=false)=>{const el=$(id);el.textContent=positive?yearSigned(n):yearMoney(n);el.className="money "+(id==="yearResult"?"year-result ":"")+yearColor(n,positive);};
- amount("yearResult",b?.closing,true);amount("yearIncome",t?.income);amount("yearExpense",yearNegative(t?.totalExpense));amount("yearOtherReceipts",t?.otherReceipts);amount("yearSpending",yearNegative(t?.spending));amount("yearAllowance",t?.allowance);amount("yearSavings",t?.savings,true);$("yearSavings").classList.toggle("year-savings-value",Number.isSafeInteger(t?.savings));
- $("historyPeriodLabel").textContent=y?yearDate(y.from)+" – "+yearDate(y.to):"";
- $("yearBalanceSource").textContent=Number.isSafeInteger(b?.closing)?"Saldo inkl. opsparing, ekskl. fremtidige betalinger":"Historisk saldo ikke tilgængelig";
- const months=y?.months||[];
- $("historyOverview").hidden=!y;
- $("historyMonths").hidden=!y;
- $("historyEmpty").hidden=!!y;
- $("historyEmpty").textContent=loaded?(calendarReports(budgetData)?"Ingen dokumenteret historik fra december 2026 endnu.":"Årsregnskabet er ikke tilgængeligt."):(budgetFeedback?"":"Henter historik…");
- const coverage=$("historyCoverage");coverage.hidden=!!y?.complete&&!!t;coverage.textContent=!loaded?"Henter årsregnskab…":!y?"Årsregnskab er endnu ikke tilgængeligt.":!t?"Ingen bankdata for året.":"Delvise tal · bankdata "+yearDate(y.coverageFrom)+" – "+yearDate(y.coverageTo)+".";
- const warning=$("yearReconciliationWarning"),issues=!!t&&(t.difference!==0||Number.isSafeInteger(b?.difference)&&b.difference!==0),uncertain=!!t&&t.uncertainCount>0,bridgeMissing=!!t&&!Number.isSafeInteger(b?.calculatedClosing);
- const pendingReview=y?.pendingEvidenceComplete===false;
- warning.hidden=!issues&&!uncertain&&!bridgeMissing&&!pendingReview;warning.textContent=issues?"Der er en uafstemt forskel i beregningen.":bridgeMissing?"Historisk saldo kan ikke afstemmes endnu.":pendingReview?"Synkronisér for at kontrollere køb, der afventer bogføring.":uncertain?t.uncertainCount+" posteringer afventer klassifikation.":"";
- $("yearMovementDetails").hidden=!t;
- if(t){
-  const b=y.bank||{},details=(rows)=>rows.filter(([,n])=>Number.isSafeInteger(n)&&n!==0).map(([label,n])=>yearLine(label,n,{signed:true})).join("");
-  const other=details([["Gaver",t.gifts],["Andre indbetalinger",t.otherCredits],["Hævet opsparing",t.releasedSavings]]);
-  const bridge=details([["Netto interne opsparingsoverførsler",t.netInternalSavings],["Andre interne bevægelser",t.internalMovement],["Finansiering",t.financingMovement],["Uafklarede bankbevægelser (netto)",t.unresolvedMovement],["Uafstemt klassifikation",t.difference]]);
-  $("yearMovementBreakdown").innerHTML=yearLine("Indtægter (netto)",t.income)+(t.incomeReturns?yearLine("Heraf tilbageførte bidrag",-t.incomeReturns):"")+yearLine("Øvrige indbetalinger",t.otherReceipts,{signed:true})+yearLine("Faste og øvrige udgifter",yearNegative(t.expense))+yearLine("Rådighedsbeløb",t.allowance,{total:true})+yearLine("Fratræk opsparing",yearNegative(t.savings),{savings:true})+yearLine("Forbrug",yearNegative(t.spending))+(t.pendingSpending?yearLine("Heraf køb afventer bogføring",yearNegative(t.pendingSpending)):"")+yearLine("Tilbage efter opsparing og forbrug",t.result,{total:true,signed:true})+(other?'<div class="year-detail-group"><h3>Øvrige indbetalinger</h3>'+other+'</div>':'')+'<div class="year-detail-group"><h3>Bankafstemning</h3>'+yearLine("Tilbage efter opsparing og forbrug",t.result,{signed:true})+bridge+yearLine("Nettobevægelse i historik",t.movement,{total:true,signed:true})+yearLine("Startsaldo"+(b.openingSource!=="bank-snapshot"&&Number.isSafeInteger(b.opening)?" (beregnet)":""),b.opening)+yearLine("Beregnet saldo",b.calculatedClosing)+yearLine("Saldo"+(b.closingSource!=="bank-snapshot"&&Number.isSafeInteger(b.closing)?" (beregnet)":""),b.closing,{total:true})+(Number.isSafeInteger(b.difference)?yearLine("Afstemningsforskel",b.difference):"")+'<p class="muted budget-small">'+(b.independentlyVerified?"Uafhængigt afstemt.":"Uafhængig startsaldo er ikke verificeret.")+'</p></div>';
- }else $("yearMovementBreakdown").replaceChildren();
- const openMonths=new Set([...$("yearCalendarRows").querySelectorAll("details[open]")].map(d=>d.dataset.calendarMonth));
- const focusedMonth=document.activeElement?.closest?.(".year-month>summary")?.parentElement?.dataset?.calendarMonth;
- const compare=months.filter(m=>m.totals).length>=2;
- $("historyChartDetails").hidden=!compare;
- $("yearCalendarChart").innerHTML=compare?yearChartHtml(months):"";
- $("yearCalendarRows").innerHTML=yearMonthRowsHtml([...months].reverse(),openMonths);
- if(focusedMonth)[...$("yearCalendarRows").querySelectorAll("details")].find(d=>d.dataset.calendarMonth===focusedMonth)?.querySelector("summary")?.focus({preventScroll:true});
-}
-let selectedResultMonth="";
-function renderHistory(){
- renderHistoryBalance(budgetData);
- const history=historyBreakdown(budgetData,globalHistory()),years=documentedYears(budgetData);
- const selectedYear=years.includes(historyYear)?historyYear:years[0];
- const picker=$("historyYear");
- picker.innerHTML=years.map(y=>'<option value="'+safe(y)+'">'+safe(y)+'</option>').join("");
- picker.hidden=!years.length;
- if(selectedYear)picker.value=selectedYear;
- const report=calendarYearData(budgetData,selectedYear);
- renderCalendarYear(report,!!budgetData);
- const from=report?.from,to=report?.to;
- const selected=history.filter(h=>h.bankBased&&!h.open&&h.from&&h.to&&h.from>=from&&h.to<=to),activeMonth=budgetData?.cycle?.currentMonth||current,closed=selected.filter(h=>h.bankBased?!h.open:h.month!==activeMonth),comparable=closed.filter(h=>Number.isFinite(h.net));
- $("historyBudgetPeriods").hidden=!selected.length;
- $("histAvg").textContent=comparable.length?money(Math.round(comparable.reduce((n,h)=>n+h.net,0)/comparable.length)):"—";$("histCount").textContent=closed.length;$("histAvgBasis").textContent=comparable.length===closed.length?"":comparable.length+" af "+closed.length+" perioder";
- const recent=selected.filter(h=>h.bankBased&&Number.isFinite(h.net)).slice().reverse();
- if(!recent.some(r=>r.month===selectedResultMonth))selectedResultMonth=recent.at(-1)?.month||"";
- const sum=selected[0]?.net??null,totalEl=$("histTotal");
- totalEl.textContent=sum===null?"—":money(sum);totalEl.className=sum<0?"negative":sum>0?"positive":"muted";
- $("chart").innerHTML=resultChartHtml(recent,comparable,selectedResultMonth);
- const ranked=comparable.slice().sort((a,b)=>b.net-a.net);
- $("resultExtremes").innerHTML=ranked.length?'<div><small>Højeste slutsaldo · '+safe(titleMonth(ranked[0].month))+'</small><strong class="'+(ranked[0].net<0?"negative":"positive")+'">'+money(ranked[0].net)+'</strong></div><div><small>Laveste slutsaldo · '+safe(titleMonth(ranked.at(-1).month))+'</small><strong class="'+(ranked.at(-1).net<0?"negative":"positive")+'">'+money(ranked.at(-1).net)+'</strong></div>':"";
- $("resultDetail").innerHTML=resultDetailHtml(recent.find(r=>r.month===selectedResultMonth));
- const metric=(label,amount,cls="",balance=false)=>'<div class="historymetric'+(balance?" history-balance":" history-secondary")+'"><small>'+label+'</small><strong class="money '+cls+'">'+(amount===null?"—":money(amount))+'</strong></div>';
- $("historyRows").innerHTML='<div class="sectionhead"><h2>Månedsoversigt</h2><button class="ghost ux-history-toggle" id="historyExpand" aria-expanded="'+($("historyRows").classList.contains("ux-history-expanded")?"true":"false")+'">'+($("historyRows").classList.contains("ux-history-expanded")?"Kompakt":"Vis alle beløb")+'</button></div><div class="historyrow header"><span>Måned</span><span>Indtægter</span><span>Udgifter</span><span>Opsparing</span><span>Forbrug</span><span>Periodens saldo</span><span></span></div>'+selected.map(h=>'<div class="historyrow"><div class="history-month"><strong>'+safe(titleMonth(h.month))+'</strong><div class="muted">'+(h.period?cycleLabel(h.period):h.month===activeMonth?"Aktuel":Number(h.pending)?h.pending+" ubekræftede":"")+(!h.spendingKnown?" · Forbrug mangler":!h.spendingComplete?" · Foreløbig":"")+(h.reconciliationDifference||h.closingBalance?.reconciliationDifference?" · Saldoafvigelse":"")+'</div></div>'+metric("Indtægter",h.hasLedger?cents(h.income):null,"positive")+metric("Udgifter",h.hasLedger?cents(h.expense):null,"negative")+metric("Opsparing",h.hasLedger?cents(h.savings??0):null,"saving")+metric("Forbrug",h.spendingKnown?cents(h.spending):null,"negative")+metric(historySaldoLabel(h),h.net,h.net<0?"negative":"positive",true)+'<button class="ghost icon" data-month="'+h.month+'" aria-label="Åbn '+safe(titleMonth(h.month))+'">›</button>'+'</div>').join("");
-}
 
 $("historyYear").onchange=e=>{historyYear=e.target.value;selectedResultMonth="";$("yearMovementDetails").open=false;$("historyChartDetails").open=false;renderHistory();};$("chart").onclick=e=>{const b=e.target.closest("[data-result-month]");if(b){selectedResultMonth=b.dataset.resultMonth;renderHistory();$("chart").querySelector("[data-result-month=\""+selectedResultMonth+"\"]")?.focus({preventScroll:true});}};$("resultDetail").onclick=e=>{const b=e.target.closest("[data-result-budget]");if(b&&!busy&&!budgetBusy){budgetFollow=false;$("budgetMonth").value=b.dataset.resultBudget.slice(0,7);setPage("budget");}};$("historyRows").onclick=e=>{if(e.target.closest("#historyExpand")){const expanded=$("historyRows").classList.toggle("ux-history-expanded");e.target.closest("#historyExpand").textContent=expanded?"Kompakt":"Vis alle beløb";e.target.closest("#historyExpand").setAttribute("aria-expanded",String(expanded));return;}const b=e.target.closest("[data-month]");if(b&&!busy&&!budgetBusy){budgetFollow=false;$("budgetMonth").value=b.dataset.month.slice(0,7);setPage("budget");}};
 $("export").onclick=async()=>{if(busy)return;if(user&&pendingOps(user.id).length){status("Synkronisér før eksport",true,()=>load(month));return;}busy=true;try{const all=(await fetchRows(null)).filter(due);const quote=v=>'"'+String(v??"").replace(/^[=+\-@\t\r]/,"'$&").replace(/"/g,'""')+'"';const csv="\ufeff"+[["Måned","Navn","Type","Beløb (DKK)","Fast","Hyppighed","Bekræftet"],...all.map(r=>[r.month.slice(0,7),r.name,r.kind==="income"?"Indtægt":r.kind==="savings"?"Opsparing":"Udgift",Number(r.amount).toFixed(2).replace(".",","),r.recurring?"Ja":"Nej",r.recurring?cadenceLabel(r.cadence):"",r.confirmed?"Ja":"Nej"])].map(line=>line.map(quote).join(";")).join("\r\n");const url=window.URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="Learn2Count-regnskab.csv";a.click();setTimeout(()=>window.URL.revokeObjectURL(url),1000);}catch(e){status("Eksport mislykkedes: "+e.message,true);}finally{busy=false;}};
@@ -830,8 +583,6 @@ function planPercent(v,negative=false){
  const x=String(v).trim().replace(",",".");if(!(negative?/^-?\d+(?:\.\d{1,2})?$/:/^\d+(?:\.\d{1,2})?$/).test(x))return null;
  const n=Math.round(Number(x)*100);return Number.isSafeInteger(n)&&n>=(negative?-9900:0)&&n<=10000?n:null;
 }
-function planInvestSettings(p){return {mode:p.investmentMode??"off",monthly:p.investmentMonthly??0,share:p.investmentShare??5000,rate:p.investmentRate??500,start:p.investmentStart??0};}
-function planInvestGrowth(value,rate){return Math.round(value*Math.expm1(Math.log1p(rate/10000)/12));}
 function planCalculate(b,p){
  const fresh=planFreshStart(b),openingBalance=fresh?0:b.balance;
  const entries=p.entries||[],spending=m=>planLatest(entries.filter(e=>e.kind==="spending"),m)?.amount??p.spending??b.suggestedSpending??null;
@@ -1193,7 +944,6 @@ function calendarBudgetMonth(){return new Intl.DateTimeFormat("sv-SE",{timeZone:
 function budgetCurrent(){return budgetData?.cycle?.currentMonth?.slice(0,7)||calendarBudgetMonth();}
 function budgetMonthValue(){return ($("budgetMonth").value||budgetCurrent())+"-01";}
 function budgetCadence(n){return ({1:"Månedlig",3:"Kvartalsvis",6:"Halvårlig",12:"Årlig"})[n]||"Månedlig";}
-function budgetAmount(r){return cents(r.actual??r.expected)*(r.kind==="income"?1:-1);}
 let budgetFeedback="";
 function fetchSummary(f){if(!f)return "Synkronisering gennemført.";return f.count+" posteringer hentet"+(f.from?" fra "+f.from.split("-").reverse().join("."):"")+". "+(f.newSuggestions||0)+" nye aftaler, "+(f.newDescriptions||0)+" nye banktekster."+(f.skipped?" "+f.skipped+" posteringer udeladt.":"");}
 async function budgetRequest(action,extra={}){
@@ -1271,7 +1021,6 @@ function renderBudgetGlance(d){
  try{if(!planFreshStart(b)&&b.asOf===a.to){const rows=planCalculate(b,p);if(planEvidenceReady(rows,b,p)&&planAdviceBasisReliable(b,uxGlance.data.accounting)&&rows[0].month===b.current){const r=rows[0];html+='<div class="ux-glance-row"><small>Forventet slutsaldo</small><strong>'+planMoney(r.closing)+'</strong></div><div class="ux-glance-row"><small>Planlagt resterende opsparing</small><strong class="saving">'+planMoney(r.savings+(r.auto||0))+'</strong></div>';}}}catch{}
  el.innerHTML=html;el.hidden=!html;
 }
-function loadBudgetGlance(){if(user&&planData){uxGlance={uid:user.id,data:planData};renderBudgetGlance(budgetData);}else warmSchedule();}
 function openBudget(){if(!$("budgetMonth").value)$("budgetMonth").value=budgetCurrent();const wanted=budgetMonthValue();updateManualPanel();if((!budgetData||budgetData.month!==wanted)&&!busy&&month!==wanted&&history.some(h=>h.month===wanted)){load(wanted);return;}if(!budgetData||budgetData.month!==wanted)warmSchedule();else renderBudgetGlance(budgetData);}
 function evidenceHtml(a){const samples=a?.samples||[];return '<div class="bank-evidence"><strong>Oprindelige bankposteringer</strong>'+(samples.length?samples.map(r=>isPrivatePurchase(r)?'<div class="evidence-row"><div><span class="evidence-text">Skjult køb</span><span class="muted budget-small">'+safe(r.date)+'</span></div><strong>'+purchaseMask(r)+'</strong></div>':'<div class="evidence-row"><div><span class="evidence-text">'+safe(r.bankText??"Banktekst endnu ikke hentet – analysér historikken igen")+(r.textTruncated?" … (afkortet)":"")+'</span><span class="muted budget-small">'+safe(r.date)+(r.textSource==="party"?" · Betalingsmodtager":"")+'</span></div><strong>'+money(cents(r.amount))+'</strong></div>').join(""):'<p class="muted">Ingen bankposteringer.</p>')+'</div>';}
 function balanceNotice(b){
@@ -1314,11 +1063,6 @@ function sharedAccountsHtml(d,disabled){
  return '<details class="agreement-detail" id="sharedAccountSettings"><summary class="panel-summary">Fællesregnskab · '+(d.sharedAccountCount||0)+' privatkonto/konti udeladt</summary><p class="muted">Kun fælles konti medregnes. Dokumenterede tilbageførsler til egne konti modregnes i den relevante persons nettoindbetaling. Lånebetalinger forbliver udgifter. Vælg kun Udelad, hvis kontoen faktisk er privat. Bankposteringer ændres ikke.</p>'+accounts.map((a,i)=>'<div class="evidence-row"><div><strong>Fælles konto '+(i+1)+'</strong><span class="muted budget-small">'+(Number.isFinite(a.booked?.amount)?financeMoney(a.booked.amount):"Saldo ukendt")+'</span></div><button data-exclude-shared-account="'+safe(a.id)+'"'+disabled+'>Udelad</button></div>').join("")+(d.priorEqualizationExcluded?'<p class="muted">Den tidligere manuelle udligning er gemt, men anvendes ikke i det nye fællesregnskab.</p>':"")+(d.sharedAccountCount?'<button data-restore-shared-accounts'+disabled+'>Medregn alle tilknyttede konti igen</button>':"")+'</details>';
 }
 function cardCheckPrefill(){const s=new URLSearchParams(location.hash.slice(1)).get("korttest")||"";return /^\d{4},\d{4}$/.test(s)?s:"";}
-function cardCapabilityHtml(d){
- const p=d.cardCapability;
- let content=p?'<p class="muted">Kontrolleret ved synkronisering '+safe(new Date(p.checkedAt).toLocaleString("da-DK"))+'.</p><div class="evidence-row"><span>Undersøgte udbetalinger</span><strong>'+p.debits+'</strong></div><div class="evidence-row"><span>Med kortreference (CPAN)</span><strong>'+p.withCard+'</strong></div><div class="evidence-row"><span>Forskellige kortreferencer</span><strong>'+p.distinct+'</strong></div><div class="evidence-row"><span>Mulighed for ekstra transaktionsdetaljer</span><strong>'+p.detailAvailable+'</strong></div><p class="muted">'+(p.withCard?"Der findes kortreferencer. Det skal stadig verificeres, at de kan skelne mellem kortene.":p.debits?"Ingen kortreferencer fundet i de almindelige bankdata.":"Ingen relevante udbetalinger i denne hentning.")+(p.partial?" Datagrundlaget er delvist.":"")+'</p>':'<p class="muted">Afventer næste almindelige banksynkronisering.</p>';
- return '<details class="agreement-detail"><summary class="panel-summary">Kortidentifikation (test)</summary>'+content+'<p class="muted">Den almindelige kontrol foretager ingen ekstra bankforespørgsler. Den udvidede test undersøger op til 30 dages bogførte udbetalinger og op til seks individuelle transaktioner på fælles konti. Resultatet gemmes ikke.</p><label>To kortreferencer (sidste fire cifre)<input id="cardCheckSuffixes" placeholder="0000, 0000" maxlength="11" value="'+safe(cardCheckPrefill())+'"></label><button data-card-check'+(budgetBusy||!d.connected?' disabled':'')+'>Undersøg kortreferencer</button><p id="cardCheckResult" class="muted" role="status" style="white-space:pre-line"></p></details>';
-}
 function renderFinanceSettings(){
  const el=$("financeSettingsContent"),advanced=$("advancedSettingsContent"),privacy=$("privacySettingsContent"),shared=$("sharedSettingsContent");
  if(!el||!advanced||!privacy||!shared)return;
@@ -1386,12 +1130,6 @@ function priceChangesHtml(d){
  const rows=d.priceChanges||[];if(!rows.length)return "";
  return '<details class="card budget-pad"><summary class="panel-summary">Ændrede faste beløb ('+rows.length+')</summary><p class="muted">Seneste bogførte betaling sammenlignet med den forrige. Kan skyldes variabelt forbrug, ikke nødvendigvis en prisstigning.</p>'+rows.map(r=>'<div class="evidence-row"><div><strong>'+safe(r.name)+'</strong><span class="muted budget-small">'+financeMoney(r.previous)+' → '+financeMoney(r.actual)+'</span></div><strong class="'+(r.change>0?"negative":"positive")+'">'+(r.change>0?"+":"")+financeMoney(r.change)+'</strong></div>').join("")+'</details>';
 }
-function spendingHistoryHtml(d,year){
- const rows=(d?.spendingHistory||[]).filter(r=>r.month.startsWith(year+"-")).slice().sort((a,b)=>a.month.localeCompare(b.month));
- if(!rows.length)return '<p class="muted">Ingen gemt forbrugshistorik for året.</p>';
- const max=Math.max(1,...rows.map(r=>Math.abs(cents(r.total))));
- return rows.map(r=>'<div class="agreement-detail"><div class="sectionhead"><span>'+safe(titleMonth(r.month))+(r.open?' · Aktuel':"")+(r.complete?"":" · Delvis")+'</span><strong>'+financeMoney(r.total)+'</strong></div>'+goalProgress(Math.abs(cents(r.total)),max)+'</div>').join("")+'<p class="muted">Almindeligt forbrug efter refunderinger, uden faste aftaler og enkeltudgifter i budgettet.</p>';
-}
 
 
 function financingHtml(d,disabled){
@@ -1416,14 +1154,6 @@ function currentSharedCash(d){
  const sum=accounts.reduce((n,a)=>n+cents(a.booked.amount),0);
  if(sum!==cents(b.bookedTotal))return null;
  return {amount:sum-cents(r.amount),asOf:accounts[0].booked.date,fetchedAt:b.fetchedAt};
-}
-function currentCashHeadline(s){
- const amount=s?.amount??null;
- return '<div class="muted">Til rådighed nu</div><div class="budget-total '+(amount===null?"muted":amount>=0?"positive":"negative")+'">'+(amount===null?"—":money(amount))+'</div>'+(s?.fetchedAt?'<p class="muted budget-small">Fælles konti uden opsparing · '+safe(new Date(s.fetchedAt).toLocaleString("da-DK"))+'</p>':'<p class="muted budget-small">Afventer en komplet banksaldo.</p>');
-}
-function openingCashDetails(opening){
- const known=opening&&opening.estimated===false&&Number.isFinite(opening.free);
- return '<details class="agreement-detail"><summary class="panel-summary">Startsaldo</summary><div class="evidence-row"><span>Saldo før perioden, uden opsparing</span><strong>'+(known?financeMoney(opening.free):"Ikke verificeret")+'</strong></div></details>';
 }
 function accountingQuality(a){
  const difference=a?.provisionalDifference??a?.difference;
@@ -1635,32 +1365,8 @@ function spendOptions(items,value){return items.map(([id,label])=>'<option value
 function spendTransaction(r){if(r.futureBooked)return '<div class="evidence-row"><div><strong>Bogførte køb med fremtidig dato</strong><span class="muted budget-small">Medregnet nu · fordeles ved bogføringsdato</span></div><strong class="negative">'+money(cents(r.amount))+'</strong></div>';if(r.reservation)return '<div class="evidence-row"><div><strong>Bankreservationer</strong><span class="muted budget-small">Foreløbigt · erstattes af bogførte køb</span></div><strong class="negative">'+money(cents(r.amount))+'</strong></div>';if(r.accountingManual)return '<div class="evidence-row"><div><strong>'+safe(r.merchant)+'</strong><span class="muted budget-small">'+safe(r.date)+' · Manuel · afventer bankmatch</span></div><strong class="negative">'+money(cents(r.amount))+'</strong></div>';if(isPrivatePurchase(r))return '<details class="spend-transaction" data-spend-id="'+safe(r.id)+'"><summary class="agreement-summary"><div><strong>Skjult køb</strong><span class="muted budget-small">'+safe((r.bookingDate||r.date).split("-").reverse().join("."))+' · Privat</span></div><strong class="'+(r.amount<0?"positive":"negative")+'">'+(r.amount<0?"+":"−")+purchaseMask(r)+'</strong></summary><div class="agreement-body"><p class="muted">Oplysninger er skjult visuelt. Beløbet tæller stadig i regnskabet.</p>'+(!r.attributedRefund?'<button data-spend-privacy="show" '+(!spendData.connected?"disabled":"")+'>Vis køb igen</button>':'<p class="muted">Vis det oprindelige køb igen for at fjerne skjulningen.</p>')+'</div></details>';return '<details class="spend-transaction" data-spend-id="'+safe(r.id)+'"><summary class="agreement-summary"><div><strong>'+safe(r.merchant)+'</strong><span class="muted budget-small">'+safe((r.bookingDate||r.date).split("-").reverse().join("."))+' · '+safe(r.category)+(r.attributedRefund?" · Refusion i perioden":"")+'</span></div><strong class="'+(r.amount<0?"positive":"negative")+'">'+(r.amount<0?"+":"−")+money(Math.abs(cents(r.amount)))+'</strong></summary><div class="agreement-body"><div class="evidence-text muted">'+safe(r.description||r.merchant)+'</div>'+(r.transfer||r.alreadyBudgeted?'<p class="muted">'+(r.transfer?'Mulig intern overførsel':'')+(r.alreadyBudgeted?' · Allerede medregnet i budgettet':'')+'</p>':"")+''+(r.attributedRefund?'<p class="muted">Modregnet i forbruget i modtagelsesperioden.</p>':'<div class="budget-controls"><select data-spend-cat aria-label="Kategori">'+spendOptions((spendData.categories||[]).map(c=>[c,c]),r.excluded?"Ikke forbrug":r.category)+'</select><select data-spend-scope aria-label="Anvend kategori"><option value="one">Kun dette køb</option><option value="merchant">Alle køb hos virksomheden</option></select><button data-spend-save class="primary" '+(!spendData.connected?"disabled":"")+'>Gem</button></div>')+(r.amount>0&&!r.transfer&&!r.possibleInternal&&!r.alreadyBudgeted&&!r.accountingClass?'<div class="actions"><button data-spend-move '+(!spendData.connected?"disabled":"")+'>Flyt til enkeltudgifter</button></div>':"")+(r.canUndisclose?'<div class="actions"><button data-spend-privacy="hide" '+(!spendData.connected?"disabled":"")+'>Skjul køb</button></div>':"")+'</div></details>';}
 function spendGroupHtml(g,max,nested=false){const key=safe((nested?"category:":"group:")+(g.private?"private":(g.id??g.key??g.name)));if(g.private)return '<details class="spend-group" data-spend-fold="'+key+'"><summary class="agreement-summary"><div><strong>Skjulte køb</strong><span class="muted budget-small">'+g.count+' køb · Privat</span></div><strong>••• kr.</strong></summary><div class="spend-nested">'+sortSpendRows(g.rows).map(spendTransaction).join("")+'</div></details>';return '<details class="spend-group" data-spend-fold="'+key+'"><summary class="agreement-summary"><div><strong>'+safe(g.name)+'</strong><span class="muted budget-small">'+g.count+' køb</span><div class="spend-bar"><div style="width:'+Math.min(100,Math.max(0,Math.abs(g.amount)/Math.max(1,max)*100))+'%"></div></div></div><strong>'+money(g.amount)+'</strong></summary><div class="spend-nested">'+(nested&&new Set(g.rows.map(r=>r.merchantId)).size>1?sortSpendGroups(spendGroupRows(g.rows,"merchant")).map(a=>spendGroupHtml(a,max)).join(""):sortSpendRows(g.rows).map(spendTransaction).join(""))+'</div></details>';}
 
-function budgetReconciliationCard(r,bank,remaining){
- if(!bank?.enabled||bank.bookedTotal==null||remaining==null)return "";
- const diff=cents(bank.bookedTotal)-remaining,sign=n=>(n>0?"+":"")+money(n);
- let h='<div class="card budget-pad"><div class="sectionhead"><h2>Afstemning med banken</h2><strong class="'+(diff===0?"positive":"negative")+'">'+sign(diff)+'</strong></div><p class="muted">'+(diff===0?"Banksaldo og budget efter forbrug er ens.":"Banksaldoen er "+money(Math.abs(diff))+(diff<0?" lavere":" højere")+" end budget efter forbrug.")+'</p>';
- if(!r?.ready)return h+'<p class="muted">'+safe(r?.reason||"Afventer sammenlignelige data fra samme periode.")+'</p></div>';
- h+='<details class="agreement-detail"><summary class="panel-summary">Se hvad forskellen består af</summary>';
- const line=(name,value)=>'<div class="evidence-row"><span>'+safe(name)+'</span><strong class="'+(value<0?"negative":"")+'">'+sign(cents(value))+'</strong></div>';
- h+=line("Budget efter forbrug",r.estimate);
- for(const a of r.adjustments||[])if(Math.abs(a.amount)>=0.01)h+=line(a.label,a.amount);
- h+=line("Beregnet startsaldo / endnu uforklaret rest",r.opening);
- h+=line("Bogført banksaldo",r.booked);
- h+='<p class="muted">Startsaldoen er beregnet baglæns ud fra banken og de gemte posteringer, ikke uafhængigt bekræftet. Denne forklaring er derfor ikke en endelig afstemning.'+(r.incomplete?" Nogle bankposteringer er udeladt.":"")+'</p></details></div>';
- return h;
-}
 
 
-function cashReconciliationCard(c,r,bank,reserve){
- const val=n=>money(cents(n)),line=(label,n)=>'<div class="evidence-row"><span>'+safe(label)+'</span><strong class="'+(n<0?"negative":"")+'">'+val(n)+'</strong></div>';
- const ok=c.independent&&Math.abs(c.difference)<0.01;
- let h='<div class="card budget-pad"><div class="sectionhead"><h2>Afstemning med banken</h2><strong class="'+(ok?"positive":Math.abs(c.difference)>=0.01?"negative":"muted")+'">'+(ok?"Stemmer":c.independent?val(c.difference):"Foreløbig")+'</strong></div><p class="muted">'+safe(c.reason)+'</p>';
- if(c.independent&&!ok)h+='<p class="negative">Uforklaret forskel: '+val(c.difference)+'. Der er ikke foretaget en kunstig korrektion.</p>';
- h+='<details class="agreement-detail"><summary class="panel-summary">Se beregningen</summary>'+line("Startsaldo (beregnet ved første kontrol)",c.opening)+line("Alle bogførte bevægelser, netto",c.movement)+line("Beregnet bogført saldo før beskyttet opsparing",c.actual)+line("Faktisk bogført banksaldo",c.booked);if(reserve?.ready)h+=line("Beskyttet opsparing",-reserve.amount)+line("Budget efter forbrug",Math.round((c.booked-reserve.amount)*100)/100);
- if(c.pending){if(c.pending.income)h+=line("Forventede resterende indtægter",c.pending.income);if(c.pending.expense)h+=line("Resterende faste udgifter",-c.pending.expense);if(c.pending.savings)h+=line("Resterende planlagt opsparing",-c.pending.savings);h+=line("Saldo efter resterende faste udgifter (estimat)",Math.round((c.forecast+c.booked-c.actual-(reserve?.ready?reserve.amount:0))*100)/100);}
- if(r?.ready){h+='<details class="agreement-detail"><summary class="panel-summary">Forskel fra det oprindelige budgetestimat</summary>'+line("Budgetestimat før saldoafstemning",r.estimate);for(const a of r.adjustments||[])if(Math.abs(a.amount)>=0.01)h+=line(a.label,a.amount);h+=line("Beregnet startsaldo / rest",r.opening)+'</details>';}
- return h+'</details></div>';
-}
 
 function spendingCoverageStatus(d,range){
  const blocks=new Map((d.coverage||[]).map(b=>[b.month,b]));

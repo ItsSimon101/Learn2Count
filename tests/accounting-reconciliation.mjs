@@ -1,4 +1,8 @@
 import {readFileSync} from "node:fs";
+import {createClassificationEngine} from "../supabase/functions/learn2count-bank/classification-engine.mjs";
+import {createForecastDiagnostics} from "../supabase/functions/learn2count-bank/forecast-diagnostics.mjs";
+import {accountingCore,createCurrentAccountingEngine} from "../supabase/functions/learn2count-bank/current-accounting-engine.mjs";
+import {createHistoryEngine,recordSavingsDesignation} from "../supabase/functions/learn2count-bank/history-engine.mjs";
 
 function runAccountingRegression(backend,frontend){
  const tests=[];
@@ -20,12 +24,12 @@ function runAccountingRegression(backend,frontend){
  extract(backend,"historicalBalanceAt","\nfunction historicalClosing"),
  extract(backend,"historicalClosing","\nfunction historicalReporting"),
  extract(backend,"historicalReporting","\nfunction historicalCash"),
- extract(backend,"historicalCash","\nfunction carryCashBaseline"),
+ extract(backend,"historicalCash","\n// Actual Historik report"),
  extract(backend,"accountingOpening","\n// Owner-selected"),
  extract(backend,"actualPeriodAmounts","\nfunction periodSpendingHistory")
  ].join("\n");
- const getBackend=new Function("minor","cycleDay","monthIndex","monthAt","chooseSavingsAccount","periodSpendingHistory","financingKeys","internalKeySet","accountingTransferTarget","reportingAdjustments","accountingBank",historicalFns+"\nreturn {historicalBalanceAt,historicalClosing,historicalCash,accountingOpening,bookedClassifier,applyBookedRow,emptyBookedTotals};");
- const lib=getBackend(minor,cycleDay,monthIndex,monthAt,chooseSavingsAccount,()=>periods,s=>new Set(s.financing||[]),s=>new Set(s.internal||[]),(r,ids)=>ids.has(r.target)?r.target:null,()=>[],()=>snap);
+ const getBackend=new Function("createClassificationEngine","minor","cycleDay","monthIndex","monthAt","chooseSavingsAccount","periodSpendingHistory","financingKeys","internalKeySet","accountingTransferTarget","reportingAdjustments","accountingBank",historicalFns+"\nreturn {historicalBalanceAt,historicalClosing,historicalCash,accountingOpening,bookedClassifier,applyBookedRow,emptyBookedTotals};");
+ const lib=getBackend(createClassificationEngine,minor,cycleDay,monthIndex,monthAt,chooseSavingsAccount,()=>periods,s=>new Set(s.financing||[]),s=>new Set(s.internal||[]),(r,ids)=>ids.has(r.target)?r.target:null,()=>[],()=>snap);
  const snap={scope:"pay|save",saving:"save",date:"2026-03-05",booked:10000,fetchedAt:"fresh"};
  const bank={enabled:true,bookedTotal:120,expectedCount:2,accounts:[{id:"pay",booked:{date:snap.date,amount:100}},{id:"save",booked:{date:snap.date,amount:20}}]};
  const archive={blocks:["2026-01-01","2026-02-01","2026-03-01"].map(month=>({month,requestedFrom:month,checkedThrough:"2026-03-05",skipped:0,unidentified:0})),rows:[{id:"d1",accountId:"pay",date:"2026-02-10",amount:10},{id:"c1",accountId:"pay",date:"2026-03-01",amount:-30},{id:"d2",accountId:"pay",date:"2026-03-02",amount:20}]};
@@ -95,9 +99,8 @@ function runAccountingRegression(backend,frontend){
   eq(known(r,new Set()).bucket,"financing");
  });
  check("Legacy cached cash balance cannot override current bank evidence",()=>{
-  const text=extract(backend,"cashBudget","\nasync function seedCashBaseline");
-  const calculate=new Function("cashInputs",text+"\nreturn cashBudget;")(()=>({movement:5000,tx:[],complete:true,accounts:"pay"}));
-  const result=calculate({bankBalances:{sessionTag:"session"},cashBaseline:{opening:-1000,sessionTag:"session",accounts:"pay",from:"2026-01-01",through:"2026-01-10",complete:true,fetchedAt:"old",entries:[]} },[],{from:"2026-01-01",to:"2026-01-20"},{bookedTotal:100,fetchedAt:"new"},[],{rows:[],manual:[]},null,null);
+  const calculate=createForecastDiagnostics({coversSpendingRange:()=>true,monthAt,monthIndex,cycleDay,excludedAccountIds:()=>new Set()}).cashBudget;
+  const result=calculate({lastFetch:{requestedFrom:"2026-01-01",to:"2026-01-20"},bankBalances:{sessionTag:"session"},cashBaseline:{opening:-1000,sessionTag:"session",accounts:"pay",from:"2026-01-01",through:"2026-01-10",complete:true,fetchedAt:"old",entries:[]} },[{id:"bank-credit",accountId:"pay",date:"2026-01-05",amount:-50}],{from:"2026-01-01",to:"2026-01-20"},{enabled:true,bookedTotal:100,fetchedAt:"new",expectedCount:1,accounts:[{id:"pay",booked:{date:"2026-01-20",amount:100}}]},[],{rows:[],manual:[]},null,null);
   eq(result.actual,100);eq(result.opening,50);eq(result.forecast,100);eq(result.priorEstimateDifference,60);eq(result.independent,false);
  });
  check("Released savings increase cash without inflating income",()=>{
@@ -139,9 +142,8 @@ function runAccountingRegression(backend,frontend){
   eq(h.reconciliationDifference,0);eq(h.householdReconciliationDifference,0);eq(h.futurePaymentMovement,20);eq(h.income,0);eq(h.otherReceipts,30);eq(h.closingBalance.free,100);
  });
  check("Budget and Forbrug share one accounting calculation, with planning starting from the same funds",()=>{
-  const core=extract(backend,"accountingCore","\nfunction accountingBank");
   const pending=extract(backend,"applyPendingBank","\nasync function collectBudget");
-  const lib=new Function(core+"\n"+pending+"\nreturn {accountingCore,applyPendingBank};")();
+  const lib={accountingCore,applyPendingBank:new Function(pending+"\nreturn applyPendingBank;")()};
   // Synthetic figures, including separate capital and gift receipts, all integer øre.
   const a=lib.applyPendingBank(lib.accountingCore({opening:10000,booked:28000,available:28000,income:40000,expense:20000,savingsNet:-5000,savingsDeposited:0,savingsPlan:0,pendingExpense:3000,pendingIncome:0,bookedSpending:10000,otherMovement:1000}),{credits:0,debits:0,availableCredit:0,futureBooked:{credits:3000,debits:1000,count:2,complete:true}});
   eq(a.income,40000);eq(a.current,25000);eq(a.calculated,25000);eq(a.provisionalDifference,0);
@@ -188,7 +190,7 @@ function runAccountingRegression(backend,frontend){
 
  // Independent calendar fixtures: all expected figures are specified in integer øre.
  const calendarSource=historicalFns+"\n"+extract(backend,"coversSpendingRange","\nasync function saveSyncedBudget")+"\n"+extract(backend,"countedSpending","\nfunction actualPeriodAmounts");
- const calendarLib=new Function("minor","cycleDay","monthIndex","monthAt","chooseSavingsAccount","periodSpendingHistory","financingKeys","internalKeySet","accountingTransferTarget","reportingAdjustments","accountingBank","excludedAccountIds","spendView",calendarSource+"\nreturn {calendarYearHistory};")(minor,cycleDay,monthIndex,monthAt,chooseSavingsAccount,()=>{throw Error("Annual reporting cannot depend on salary periods");},s=>new Set(s.financing||[]),s=>new Set(s.internal||[]),(r,ids)=>ids.has(r.target)?r.target:null,()=>[],()=>snap,s=>new Set(s.excludedAccountIds||[]),(s,rs)=>({rows:rs.filter(r=>r.accountingClass==="spending"||r.category==="Groceries")}));
+ const calendarLib=new Function("createClassificationEngine","createHistoryEngine","minor","cycleDay","monthIndex","monthAt","chooseSavingsAccount","periodSpendingHistory","financingKeys","internalKeySet","accountingTransferTarget","reportingAdjustments","accountingBank","excludedAccountIds","spendView",calendarSource+"\nreturn createHistoryEngine({minor,accountingTransferTarget,financingKeys,internalKeySet,excludedAccountIds,monthAt,monthIndex,spendView,countedSpending,bookedClassifier,emptyBookedTotals,applyBookedRow,historicalBalanceAt,cycleDay,coversSpendingRange});")(createClassificationEngine,createHistoryEngine,minor,cycleDay,monthIndex,monthAt,chooseSavingsAccount,()=>{throw Error("Annual reporting cannot depend on salary periods");},s=>new Set(s.financing||[]),s=>new Set(s.internal||[]),(r,ids)=>ids.has(r.target)?r.target:null,()=>[],()=>snap,s=>new Set(s.excludedAccountIds||[]),(s,rs)=>({rows:rs.filter(r=>r.accountingClass==="spending"||r.category==="Groceries")}));
  const tx=(id,date,amount,extra={})=>({id,date,amount,accountId:"pay",externalExact:true,...extra});
  const cr=[
   tx("salary","2026-01-03",-10000),tx("gift","2026-01-05",-500,{accountingClass:"gift"}),tx("unknown","2026-01-06",-100),
@@ -246,14 +248,14 @@ function runAccountingRegression(backend,frontend){
   eq(get({calendarHistory:{...annual(),basis:"calendar-booked-v1"}},"2026"),null);eq(get({calendarHistory:annual()},"2026").totals.result,510000);
   eq(frontend.includes("Uafklarede bankbevægelser (netto)"),true);eq(frontend.includes("syncMobileNavViewport"),false);
  });
- check("Savings rebind preserves the first date and records a changed role prospectively",()=>{const src=extract(backend,"calendarSavingsTimeline","\nfunction calendarTransferEvidence"),lib=new Function(src+"\nreturn {calendarSavingsTimeline,recordSavingsDesignation};")();const s={manualSavingsAccountId:"save"};lib.recordSavingsDesignation(s,"save","2026-12-13");eq(s.savingsDesignationHistory.length,1);eq(s.savingsDesignationHistory[0].from,"2026-12-07");lib.recordSavingsDesignation(s,"next","2026-12-14");eq(s.savingsDesignationHistory[1].accountId,"next");eq(s.savingsDesignationHistory[1].from,"2026-12-14");});
+ check("Savings rebind preserves the first date and records a changed role prospectively",()=>{const s={manualSavingsAccountId:"save"};recordSavingsDesignation(s,"save","2026-12-13");eq(s.savingsDesignationHistory.length,1);eq(s.savingsDesignationHistory[0].from,"2026-12-07");recordSavingsDesignation(s,"next","2026-12-14");eq(s.savingsDesignationHistory[1].accountId,"next");eq(s.savingsDesignationHistory[1].from,"2026-12-14");});
  check("Mobile navigation stays fixed at bottom without overscroll-driven offsets",()=>{eq(frontend.includes("html,body{overscroll-behavior-y:none}#app>.nav{position:fixed;top:auto;bottom:0"),true);eq(frontend.includes("nav-viewport-offset"),false);eq(frontend.includes("queueMobileNavViewport"),false);eq(frontend.includes("padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))"),true);});
 
  check("Annual headline is the observed balance, not a classified flow",()=>{
   const r=y(),b=r.bank;eq(r.totals.result,510000);eq(b.closing,2880000);eq(b.calculatedClosing,2880000);eq(b.difference,0);eq(b.asOf,"2026-02-28");eq(b.closingSource,"history-adjusted");eq(r.months.at(-1).closing,b.closing);
  });
  check("Negative annual flow and positive cash balance reconcile including future-booked money",()=>{
-  const fn=extract(backend,"calendarCashBridge","\nfunction calendarYearHistory"),bridge=new Function("minor",fn+"\nreturn calendarCashBridge;")(minor);
+  const bridge=createHistoryEngine({minor}).calendarCashBridge;
   const t={result:-700000,netInternalSavings:0,internalMovement:20000,financingMovement:500000,unresolvedMovement:280000,movement:100000};
   const b=bridge(t,{booked:0,source:"reconstructed"},{booked:7000,date:"2026-12-13",source:"bank-snapshot"},600000,true);
   eq(b.closing,700000);eq(b.calculatedClosing,700000);eq(b.otherMovements,800000);eq(b.difference,0);eq(b.classifiedDifference,0);eq(b.independentlyVerified,false);
@@ -371,11 +373,27 @@ function runAccountingRegression(backend,frontend){
   const proposed=y(annual([...cr,tx("planned-income","2026-02-20",-8888,{accountingManual:true,accountingClass:"extra-income"}),tx("planned-spend","2026-02-21",7777,{accountingManual:true,accountingClass:"spending"})],blocks,{...cs,agreements:[...cs.agreements,{kind:"expense",expected:9999,samples:[]}]}));
   eq(JSON.stringify(proposed),JSON.stringify(base));
  });
+ check("Year selector trusts backend salary-funded December and January labels, not calendar start dates",()=>{
+  const src=extract(frontend,"calendarReports","\nfunction yearMoney"),get=new Function(src+"\nreturn {documentedYears,calendarYearData};")();
+  const report={calendarHistory:{unit:"øre",basis:"calendar-booked-v4",years:[
+   {year:"2026",from:"2026-11-27",to:"2026-12-29",months:[{month:"2026-12-01"}],totals:{income:2801900}},
+   {year:"2027",from:"2026-12-30",to:"2026-12-30",months:[{month:"2027-01-01"}],totals:{income:2100000}}]}};
+  eq(get.documentedYears(report).join(","),"2027,2026");
+  eq(get.calendarYearData(report,"2026").totals.income,2801900);
+  eq(get.calendarYearData(report,"2027").totals.income,2100000);
+ });
+ check("Current Budget uses the shared booked classifier and does not treat forecast income or expenses as actual",()=>{
+  const {accountingPeriod}=createCurrentAccountingEngine({accountingBank:()=>({booked:70000,available:70000,date:"2026-12-10",fetchedAt:"now"}),accountingOpening:()=>({amount:10000,source:"previous-bank-snapshot",anchoredAt:"previous"}),countedSpending:()=>true,bookedClassifier:lib.bookedClassifier,emptyBookedTotals:lib.emptyBookedTotals,applyBookedRow:lib.applyBookedRow,minor,applyPendingBank:(a,p)=>({...a,pendingBank:p,bankHolds:0}),pendingBankSummary:()=>({credits:0,debits:0,ambiguous:0}),coversSpendingRange:()=>true,monthAt,monthIndex,cycleDay,accountingIssueSummary:()=>null});
+  const rows=[{id:"salary",accountId:"pay",date:"2026-12-01",amount:-1000,accountingClass:"extra-income",externalExact:true},{id:"food",accountId:"pay",date:"2026-12-03",amount:400,accountingClass:"spending",externalExact:true}];
+  const result=accountingPeriod({}, {rows,blocks:[]},{rows:[]},{},{from:"2026-12-01",to:"2026-12-10"},{accounts:[{id:"pay"}]},{rows:[{kind:"income",expected:900,actual:null},{kind:"expense",expected:200,actual:null}],manual:[]},{rows:[rows[1]]});
+  eq(result.income,100000);eq(result.expense,0);eq(result.bookedSpending,40000);eq(result.movement,60000);eq(result.booked,70000);eq(result.pendingIncome,90000);eq(result.pendingExpense,20000);eq(result.current,50000);eq(result.difference,0);
+ });
+ check("Removed parallel reconciliation and no-op ledger wrappers cannot be reintroduced",()=>{eq(backend.includes("budgetBalanceBridge("),false);eq(backend.includes("ledgerRefunds("),false);});
  return tests;
 }
 
 const backend=readFileSync(new URL("../supabase/functions/learn2count-bank/index.ts",import.meta.url),"utf8");
-const frontend=readFileSync(new URL("../index.html",import.meta.url),"utf8");
+const frontend=["../index.html","../history-ui.js","../raw-bank-ui.js"].map(path=>readFileSync(new URL(path,import.meta.url),"utf8")).join("\n");
 const passed=runAccountingRegression(backend,frontend);
 for(const name of passed)console.log("PASS "+name);
 console.log(passed.length+" accounting regression checks passed");
