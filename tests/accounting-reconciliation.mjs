@@ -388,6 +388,11 @@ function runAccountingRegression(backend,frontend){
   const result=accountingPeriod({}, {rows,blocks:[]},{rows:[]},{},{from:"2026-12-01",to:"2026-12-10"},{accounts:[{id:"pay"}]},{rows:[{kind:"income",expected:900,actual:null},{kind:"expense",expected:200,actual:null}],manual:[]},{rows:[rows[1]]});
   eq(result.income,100000);eq(result.expense,0);eq(result.bookedSpending,40000);eq(result.movement,60000);eq(result.booked,70000);eq(result.pendingIncome,90000);eq(result.pendingExpense,20000);eq(result.current,50000);eq(result.difference,0);
  });
+ check("Closed Budget bankHistory ignores unmatched manual inputs just like canonical Historik",()=>{
+  const base=lib.historicalCash(state,archive,ledger,info,snap.date,analysis,bank);
+  const extra={...archive,rows:[...archive.rows,{id:"planned-income",accountId:"pay",date:"2026-03-02",amount:-8888,accountingManual:true,accountingClass:"extra-income"}]};
+  eq(JSON.stringify(lib.historicalCash(state,extra,ledger,info,snap.date,analysis,bank)),JSON.stringify(base));
+ });
  check("Removed parallel reconciliation and no-op ledger wrappers cannot be reintroduced",()=>{eq(backend.includes("budgetBalanceBridge("),false);eq(backend.includes("ledgerRefunds("),false);});
  return tests;
 }

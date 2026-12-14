@@ -21,4 +21,5 @@ jobs:
         with:
           node-version: '22.16.0'
       - run: node --experimental-transform-types tests/backend-startup.mjs
+      - run: node --experimental-transform-types tests/financial-pipeline.mjs
       - run: node tests/browser-smoke.mjs

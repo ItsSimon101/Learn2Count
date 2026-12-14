@@ -34,6 +34,10 @@ Backend symbols live in `supabase/functions/learn2count-bank/index.ts` unless st
 3. Isolate forecast assumptions from observed actuals. Replace remaining historical details with canonical history output only when their different savings/account scopes are resolved and documented.
 4. Split remaining frontend domains (Budget, Forbrug, planning, settings) without changing UI or data definitions. Keep shared API/state and money formatting in dedicated modules; avoid a new framework migration.
 
+## Stability and operations
+
+See [OPERATIONS.md](OPERATIONS.md) for cross-view integration tests, backup/restore procedure and privacy-safe monitoring. The production pipeline smoke test imports actual pure helpers; do not replace it with a duplicate implementation. Retain the old Budget bank-history path only until its remaining consumers migrate; it now filters unmatched manual records just as canonical Historik does.
+
 ## Rules for each change
 
 Search callers, tests and data contracts before deleting code. Remove dead functions instead of layering another fallback. Add a regression that fails on the previous revision and tests the actual consumer. Never hard-code a business cutoff in a second layer. Preserve raw records, confirmed classifications and privacy. A passing build is not live-data verification.
