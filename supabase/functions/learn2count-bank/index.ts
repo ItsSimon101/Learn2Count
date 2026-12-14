@@ -1860,6 +1860,8 @@ function historicalReporting(income,expense,savings,spending,rawMovement,adjustm
 // Shared booked-row policy. Dependencies are explicit; no alternative classifier here.
 const {bookedClassifier,applyBookedRow,emptyBookedTotals}=createClassificationEngine({minor,financingKeys,internalKeySet,chooseSavingsAccount,accountingTransferTarget,loanRepaymentClue});
 function historicalCash(state,archive,ledger,info,today,analysis,bank){
+ // The older closed-Budget path uses the same bank-only evidence boundary as Historik.
+ archive={...archive,rows:(archive.rows||[]).filter(r=>!r.accountingManual)};
  const periods=periodSpendingHistory(state,archive,ledger,info,today,analysis,true);
  const classify=bookedClassifier(state,ledger,bank,analysis);
  // The household-wide ledger is independent of the current savings designation.
@@ -1871,7 +1873,7 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
  for(const r of archive.rows||[]){
   const period=periods.find(p=>r.date>=p.from&&r.date<=p.to);if(!period)continue;
   const p=rowsByPeriod.get(period.month);
-  if(!r.id||!Number.isFinite(r.amount)||r.accountingManual){p.complete=false;continue;}
+  if(!r.id||!Number.isFinite(r.amount)){p.complete=false;continue;}
   const identity=JSON.stringify([r.date,r.accountId,minor(r.amount)]);
   if(seen.has(r.id)){if(seen.get(r.id)!==identity)p.complete=false;continue;}seen.set(r.id,identity);
   const counted=countedByPeriod.get(period.month);
@@ -1900,12 +1902,12 @@ function historicalCash(state,archive,ledger,info,today,analysis,bank){
   const difference=Number.isFinite(derived?.free)?a.amount-minor(derived.free):null;
   return {date,free:a.amount/100,estimated:false,source:a.source,reconciliationDifference:difference===null?null:difference/100};
  };
+ const future=state.pendingBankSnapshot,known=new Set((archive.rows||[]).map(r=>r.id));
  const withBalances=cashRows.map(p=>{
   const openingDate=cycleDay(p.from,-1);
   const openingBalance=balanceFor(openingDate,historicalBalanceAt(state,archive,bank,openingDate));
   const derived=historicalClosing(state,archive,bank,p,today);
   const closingBalance=p.open?derived:balanceFor(p.to,derived);
-  const future=state.pendingBankSnapshot,known=new Set((archive.rows||[]).filter(r=>!r.accountingManual).map(r=>r.id));
   const futureRows=p.open&&closingBalance?.date===snapshot&&future?.date===snapshot&&future.futureComplete===true?[...new Map((future.futureBooked||[]).filter(r=>currentIds.has(r.accountId)&&!known.has(r.ref)).map(r=>[r.ref,r])).values()]:[];
   const futureMovement=futureRows.reduce((n,r)=>n+r.amount,0),futurePaymentMovement=futureRows.filter(r=>r.accountId!==snap?.saving).reduce((n,r)=>n+r.amount,0);
   const reconciliationDifference=Number.isFinite(openingBalance?.free)&&Number.isFinite(closingBalance?.free)?(minor(closingBalance.free)-minor(openingBalance.free)-minor(p.paymentMovement)-futurePaymentMovement)/100:null;
@@ -2051,8 +2053,11 @@ function privatePurchaseMask(state,id){
  const value=state.privatePurchases?.[id];
  return value===-1||value===1?value:null;
 }
-function privatePurchaseEligible(state,r,ledger){
- if(!r||r.sharedBoundary||!Number.isFinite(r.amount)||r.amount<=0||r.transfer||r.possibleInternal||internalKeySet(state).has(r.id)||financingKeys(state).has(r.id))return false;
+function privatePurchaseEligible(state,r,ledger,prepared=null){
+ if(!r||r.sharedBoundary||!Number.isFinite(r.amount)||r.amount<=0||r.transfer||r.possibleInternal)return false;
+ const internal=prepared?.internal||internalKeySet(state),financing=prepared?.financing||financingKeys(state);
+ if(internal.has(r.id)||financing.has(r.id))return false;
+ if(prepared)return !prepared.fixed.has(r.id)&&!prepared.ledgerKeys.has(r.id);
  if((state.agreements||[]).some(a=>(a.samples||[]).some(x=>x.key===r.id)))return false;
  return !(ledger.rows||[]).some(x=>x.fingerprint===r.id);
 }
@@ -2075,7 +2080,9 @@ function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
  const receipts=new Set((ledger.rows||[]).filter((r:any)=>r.confirmed&&r.fingerprint).map((r:any)=>r.fingerprint));
  const moved=new Set((ledger.rows||[]).filter(r=>r.confirmed&&r.fromSpending&&r.fingerprint).map(r=>r.fingerprint));
  const rules=state.spendRules||{},overrides=state.spendOverrides||{};
+ const excludedIds=excludedAccountIds(state),knownIds=new Set((state.bankBalances?.accounts||[]).map(a=>a.id).filter(id=>!excludedIds.has(id)));
  const accounts=new Map<string,number>(),seen=new Set<string>(),out=[];
+ const privacyContext={internal,financing,fixed,ledgerKeys:new Set((ledger.rows||[]).map(x=>x.fingerprint))};
  const source=rows.slice();
  // Refunds reduce spending when received, including refunds of previously moved purchases.
  if(analysis)for(const x of analysis.links.values())if(x.refund.date>=range.from&&x.refund.date<=range.to)source.push({...x.refund,date:x.refund.date,bookingDate:x.refund.date,merchant:x.original.merchant,merchantId:x.original.merchantId,category:overrides[x.original.id]||rules[x.original.merchantId]||x.original.category,refundOf:x.original.id,attributedRefund:true});
@@ -2085,11 +2092,10 @@ function spendView(state:any,rows:any[],ledger:any,range:any,analysis:any=null){
   if(r.accountingClass==="extra-income"||r.accountingClass==="released-savings"||r.accountingClass==="internal-transfer"||r.accountingClass==="gift"||r.accountingClass==="other-receipt"||r.sharedBoundary||fixed.has(r.id)||moved.has(r.id)||financing.has(r.id)||r.accountId===(state.manualSavingsAccountId||state.savingsAccountId))continue;
   let cat=r.attributedRefund?r.category:overrides[r.id]||rules[r.merchantId]||r.category;
   if(r.accountingClass==="spending"&&(!cat||cat==="Ikke forbrug"))cat="Øvrigt";
-  const knownIds=new Set((state.bankBalances?.accounts||[]).map(a=>a.id).filter(id=>!excludedAccountIds(state).has(id)));
-   const knownTarget=knownIds.size?accountingTransferTarget(r,knownIds):null;
+  const knownTarget=knownIds.size?accountingTransferTarget(r,knownIds):null;
    const excluded=cat==="Ikke forbrug"||!!knownTarget||(!knownIds.size&&(r.transfer||r.possibleInternal||internal.has(r.id)));
   
-  out.push({...r,category:cat,excluded,alreadyBudgeted:receipts.has(r.id),privateMask:privatePurchaseMask(state,r.refundOf||r.id),canUndisclose:privatePurchaseEligible(state,r,ledger)&&!r.attributedRefund});
+  out.push({...r,category:cat,excluded,alreadyBudgeted:receipts.has(r.id),privateMask:privatePurchaseMask(state,r.refundOf||r.id),canUndisclose:privatePurchaseEligible(state,r,ledger,privacyContext)&&!r.attributedRefund});
  }
  return {rows:out.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)),accounts:[...accounts].map(([id,n])=>({id,name:"Konto "+n}))};
 }
@@ -2205,8 +2211,8 @@ function accountingScope(scope,original){
  const excluded=excludedAccountIds(original),scopedAccounts=accounts.filter(a=>!excluded.has(a.id)),ids=new Set(scopedAccounts.map(a=>a.id));
  const saving=chooseSavingsAccount(scopedAccounts,original.savingsAccountId,original.manualSavingsAccountId);
  const source=scope.archive.rows||[],entries=original.accountingManuals||[],active=new Map();
- const lockedReceipts=new Set((scope.ledger?.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint)),salaryKeys=new Set((scope.state.agreements||[]).filter(a=>a.id===original.cycle?.salaryId).flatMap(a=>(a.samples||[]).map(s=>s.key)));
- for(const r of source){const cl=classes[r.id];if(cl&&ids.has(r.accountId)&&r.accountId!==saving&&!financingKeys(scope.state).has(r.id)&&!accountingTransferTarget(r,ids)&&!lockedReceipts.has(r.id)&&!salaryKeys.has(r.id)&&!r.refund&&privatePurchaseMask(original,r.id)===null&&((cl.kind==="extra-income"||cl.kind==="released-savings"||cl.kind==="gift"||cl.kind==="other-receipt")&&r.amount<0||cl.kind==="spending"&&r.amount>0||cl.kind==="internal-transfer"&&Number.isFinite(r.amount)&&r.amount!==0))active.set(r.id,cl);}
+ const financing=financingKeys(scope.state),lockedReceipts=new Set((scope.ledger?.rows||[]).filter(r=>r.confirmed&&r.fingerprint).map(r=>r.fingerprint)),salaryKeys=new Set((scope.state.agreements||[]).filter(a=>a.id===original.cycle?.salaryId).flatMap(a=>(a.samples||[]).map(s=>s.key)));
+ for(const r of source){const cl=classes[r.id];if(cl&&ids.has(r.accountId)&&r.accountId!==saving&&!financing.has(r.id)&&!accountingTransferTarget(r,ids)&&!lockedReceipts.has(r.id)&&!salaryKeys.has(r.id)&&!r.refund&&privatePurchaseMask(original,r.id)===null&&((cl.kind==="extra-income"||cl.kind==="released-savings"||cl.kind==="gift"||cl.kind==="other-receipt")&&r.amount<0||cl.kind==="spending"&&r.amount>0||cl.kind==="internal-transfer"&&Number.isFinite(r.amount)&&r.amount!==0))active.set(r.id,cl);}
  const manualRows=[];
  for(const e of entries){
   if(e.matched||!ids.has(e.accountId)||e.accountId===saving)continue;
@@ -2771,7 +2777,7 @@ function rawPlacement(state,scope,range,bank){
   const cash=!locked&&state.spendingEnabled&&((r.amount<0&&!r.refund)||(r.amount>0&&(r.sharedBoundary||a?.method==="net"||cl?.kind==="spending")));
   const spend=!locked&&state.spendingEnabled&&r.amount>0&&(!r.sharedBoundary&&!a||cl?.kind==="spending");
   const route=state.rawRoutes?.[r.id],options=!locked&&state.spendingEnabled?rawRouteOptions(state,ss.agreements,-minor(r.amount),r.id,r.date):[],routeOk=route&&options.some(o=>o.value===(route.kind==="agreement"?"agreement:"+route.target:route.kind));
-  map.set(r.id,{label:route&&!routeOk?"Valgt placering kræver afklaring · "+label:rawRouteLabel(state,r.id,ss.agreements||[])||label,options:!locked&&state.spendingEnabled?rawRouteOptions(state,ss.agreements,-minor(r.amount),r.id,r.date):[],cash:cash?{kind:r.amount<0?"extra-income":"spending",current:cl?.kind||"default",name:cl?.name||null}:null,category:spend?category:null});
+  map.set(r.id,{label:route&&!routeOk?"Valgt placering kræver afklaring · "+label:rawRouteLabel(state,r.id,ss.agreements||[])||label,options,cash:cash?{kind:r.amount<0?"extra-income":"spending",current:cl?.kind||"default",name:cl?.name||null}:null,category:spend?category:null});
  }
  return map;
 }
@@ -2833,6 +2839,27 @@ async function rawBankAction(u){
  return {from,to:today,checkedAt:new Date().toISOString(),unidentified,accounts,categories:spendCategories};
 }
 
+// Privacy-safe operational signals. Never log the input action, error message or bank payload.
+function bankOperation(action){
+ if(action==="raw_bank_status")return "raw-read";
+ if(action==="raw_bank_assign")return "raw-classification";
+ if(action==="budget_status"||action==="budget_view")return "budget-read";
+ if(action==="budget_sync"||action==="scheduled_budget")return "bank-sync";
+ if(typeof action==="string"&&action.startsWith("budget_"))return "budget";
+ if(typeof action==="string"&&action.startsWith("spend_"))return "spending";
+ if(action==="status")return "connection-status";
+ return "other";
+}
+function bankHealthSignal(event,operation,elapsed=0,status=0){
+ const allowed=new Set(["raw-read","raw-classification","budget-read","bank-sync","budget","spending","connection-status","other"]);
+ if(!["internal-error","upstream-error","slow-request"].includes(event))return;
+ const record=JSON.stringify({component:"learn2count-bank",event,operation:allowed.has(operation)?operation:"other",elapsedMs:Number.isFinite(elapsed)?Math.max(0,Math.round(elapsed)):0,status:Number.isInteger(status)&&status>=100&&status<=599?status:0});
+ if(event==="slow-request")console.warn(record);else console.error(record);
+}
+
+// Pure production helpers are imported by isolated CI tests; no new HTTP actions.
+export {rawBankRow,spendRecord,hash,minor,monthAt,monthIndex,cycleDay,cycleInfo,cyclePeriod,internalKeySet,financingKeys,privatePurchaseMask,clearPurchase,transferClue,loanRepaymentClue,ownerNameLabel,budgetText,spendCategories,spendProviders,sharedScope,accountingScope,autoSingleExpenseLedger,saveRawRoute,rawPlacement,refundMatches,spendView,countedSpending,accountingPeriod,calendarYearHistory,historicalCash,periodSpendingHistory,historicalBalanceAt,balanceSummary,chooseSavingsAccount,auditSnapshot,bankOperation,bankHealthSignal,privatePurchaseEligible};
+
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers});
  if(req.method==="GET"){
@@ -2854,12 +2881,13 @@ Deno.serve(async(req:Request)=>{
   try{const input=await req.json();if(input?.action!=="scheduled_budget"||typeof input.token!=="string"||!(/^[0-9a-f]{64}$/.test(input.token)))return json({error:"Ikke tilladt."},403);
    checkConfig();if(!await rpc("l2c_budget_claim_job",{p_hash:hash(input.token)}))return json({error:"Ikke tilladt."},403);
    const u=env("LEARN2COUNT_BANK_OWNER_ID");const status=await rpc("l2c_bank_status",{p_owner:u});if(status?.connected)await budgetSync(u,3,true);return json({ok:true});
-  }catch{return json({error:"Planlagt synkronisering mislykkedes."},503);}
+  }catch{bankHealthSignal("internal-error","bank-sync",0,503);return json({error:"Planlagt synkronisering mislykkedes."},503);}
  }
  if(req.method!=="POST"||req.headers.get("origin")!==APP)return json({error:"Ikke tilladt."},403);
+ const started=Date.now();let operation="other";
  try{
   checkConfig();const u=await owner(req);
-  const input=await req.json();const action=input?.action;
+  const input=await req.json();const action=input?.action;operation=bankOperation(action);
   if(action==="raw_bank_status")return json(await rawBankAction(u));
   if(action==="raw_bank_assign")return json(await rawAssignAction(u,input));
   if(action==="private_salary")return json(await privateSalaryAction(u,input));
@@ -2887,5 +2915,6 @@ Deno.serve(async(req:Request)=>{
    await rpc("l2c_bank_clear",{p_owner:u});return json({connected:false,accounts:0,has_session:false});
   }
   return json({error:"Ukendt handling."},400);
- }catch(e){if(e instanceof SafeError)return json({error:e.label},e.status);return json({error:"BANK_INTERNAL: Bankforbindelsen kunne ikke gennemføres. Prøv igen."},500);}
+ }catch(e){if(e instanceof SafeError){if(e.status>=500)bankHealthSignal("upstream-error",operation,Date.now()-started,e.status);return json({error:e.label},e.status);}bankHealthSignal("internal-error",operation,Date.now()-started,500);return json({error:"BANK_INTERNAL: Bankforbindelsen kunne ikke gennemføres. Prøv igen."},500);}
+ finally{const elapsed=Date.now()-started;if(elapsed>=3000)bankHealthSignal("slow-request",operation,elapsed);}
 });

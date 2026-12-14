@@ -2,7 +2,7 @@
 
 **Applies to every human and coding agent working on this repository. Read this file in full before every development task, including follow-up patches, bug fixes, automated work and release attempts.** These rules are requirements, not suggestions. A small change is not an exemption. Use only the checks relevant to its impact, but never skip a correctness or release gate that applies.
 
-**Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before choosing a code path.** It identifies authoritative entry points, still-live legacy consumers and safe refactor boundaries. Remove superseded code when its last caller is migrated; do not layer competing fixes or duplicate business cutoffs.
+**Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before choosing a code path.** For financial releases, also use [docs/OPERATIONS.md](docs/OPERATIONS.md) and run the actual production-helper pipeline test. It identifies authoritative entry points, still-live legacy consumers and safe refactor boundaries. Remove superseded code when its last caller is migrated; do not layer competing fixes or duplicate business cutoffs.
 
 ## 1. Product purpose and non-negotiable principles
 
