@@ -20,5 +20,5 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.16.0'
-      - run: node --experimental-strip-types tests/backend-startup.mjs
+      - run: node --experimental-transform-types tests/backend-startup.mjs
       - run: node tests/browser-smoke.mjs
