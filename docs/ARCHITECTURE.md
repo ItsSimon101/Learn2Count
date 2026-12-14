@@ -9,15 +9,15 @@ Read alongside AGENTS.md before changing financial behavior. **Rådata is the so
 | Raw live bank evidence and display | backend `rawBankAction`, `rawBankAccount`, `rawBankReadPages`; frontend `raw-bank-ui.js` |
 | Bank import and retained evidence | backend `archiveAnalysis`, `collectBudget`, `netArchive` |
 | Date boundaries | backend `cycleInfo`; salary-funded month labels are not calendar start dates |
-| Shared account and classification inputs | backend `sharedScope`, `accountingScope`, `applyRawRoutes`, `bookedClassifier`, `applyBookedRow` |
-| Historik annual/monthly actuals | backend `retainedCalendarHistory` → `calendarYearHistory` → API `calendarHistory`; frontend `history-ui.js` presents that report without imposing a second start date |
+| Shared account and classification inputs | backend `sharedScope`, `accountingScope`, `applyRawRoutes`; `classification-engine.mjs`: `bookedClassifier`, `applyBookedRow` |
+| Historik annual/monthly actuals | backend `retainedCalendarHistory` → `history-engine.mjs` / `calendarYearHistory` → API `calendarHistory`; frontend `history-ui.js` presents that report without imposing a second start date |
 | Current Budget | backend `accountingPeriod` → `accountingCore` → API `accounting`; frontend `accountingSummary` in index.html |
 | Forbrug | backend `spendView` and `spendingAction`; frontend in index.html |
 | Planlægning | backend plan response and frontend `planCalculate` in index.html; projections never rewrite raw history |
 | Owner audit | backend `auditSnapshot`, plus `calendarHistory` on full exports |
 | Accounting tests | `tests/accounting-reconciliation.mjs`, run on the backend plus all financial frontend scripts |
 
-Backend symbols live in `supabase/functions/learn2count-bank/index.ts` unless stated otherwise. The frontend is a static classic-script app. `history-ui.js` and `raw-bank-ui.js` load before the main inline script; callbacks and render functions run after shared state initializes. Do not initialize UI-dependent work at module load. Do not duplicate these functions in index.html.
+Backend symbols live in `supabase/functions/learn2count-bank/index.ts` unless stated otherwise. The two `.mjs` engines are in the same directory; each uses explicit injected dependencies. The edge-function entry point imports them; release both files with index.ts. The accounting tests import the actual module code. The frontend is a static classic-script app. `history-ui.js` and `raw-bank-ui.js` load before the main inline script; callbacks and render functions run after shared state initializes. Do not initialize UI-dependent work at module load. Do not duplicate these functions in index.html.
 
 ## Current technical debt — not authoritative alternatives
 
@@ -30,7 +30,7 @@ Backend symbols live in `supabase/functions/learn2count-bank/index.ts` unless st
 ## Next safe refactor boundaries
 
 1. Establish fixture-level parity between Rådata, normalized rows, classifications and rendered results; carry source ID, observed date, account and integer øre through every step.
-2. Extract pure backend classification and period aggregation into tested modules with explicit dependencies. Keep existing API compatibility while migrating consumers one at a time; remove replaced paths in the same change.
+2. The booked classifier and canonical history aggregation now live in tested modules. Next extract the remaining cash/forecast and account-scope helpers. Keep existing API compatibility while migrating consumers one at a time; remove replaced paths in the same change.
 3. Isolate forecast assumptions from observed actuals. Replace remaining historical details with canonical history output only when their different savings/account scopes are resolved and documented.
 4. Split remaining frontend domains (Budget, Forbrug, planning, settings) without changing UI or data definitions. Keep shared API/state and money formatting in dedicated modules; avoid a new framework migration.
 
