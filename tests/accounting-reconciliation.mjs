@@ -212,7 +212,7 @@ function runAccountingRegression(backend,frontend){
  check("Partial first month and stale last month retain known figures with explicit coverage",()=>{const altered=blocks.map(b=>b.month==="2026-01-01"?{...b,requestedFrom:"2026-01-03"}:b.month==="2026-02-01"?{...b,checkedThrough:"2026-02-20"}:b);const r=y(annual(cr,altered));eq(r.complete,false);eq(r.coverageFrom,"2026-01-03");eq(r.coverageTo,"2026-02-20");eq(r.months[0].complete,false);eq(r.months[1].complete,false);eq(r.totals.income,1000000);});
  check("Duplicate identical records count once; conflicting duplicates are excluded and flagged",()=>{const dupe=cr.find(r=>r.id==="salary");eq(y(annual([...cr,dupe])).totals.income,1000000);const r=y(annual([...cr,{...dupe,amount:-10001}]));eq(r.complete,false);eq(r.totals.income,0);eq(r.months[0].complete,false);});
  check("Conflicting copies in retained raw blocks cannot disappear behind archive deduplication",()=>{const r0=cr.find(r=>r.id==="salary");const dupBlocks=blocks.map(b=>b.month==="2026-01-01"?{...b,rows:[r0]}:b.month==="2026-02-01"?{...b,rows:[{...r0,amount:-10001}]}:b);const r=y(annual(cr,dupBlocks));eq(r.complete,false);eq(r.totals.income,0);});
- check("Unbooked manual amounts and future records never enter annual actuals",()=>{const r=y(annual([...cr,tx("manual","2026-02-10",-1200,{accountingManual:true,accountingClass:"extra-income"})]));eq(r.totals.income,1000000);eq(r.complete,false);eq(r.totals.result,510000);});
+ check("Unbooked manual amounts and future records never enter annual actuals",()=>{const r=y(annual([...cr,tx("manual","2026-02-10",-1200,{accountingManual:true,accountingClass:"extra-income"})]));eq(r.totals.income,1000000);eq(r.complete,true);eq(r.totals.result,510000);eq(r.bank.difference,0);});
  check("Historical payments from an account now designated savings are still household expenses",()=>{const r=y(annual([...cr,tx("old-payment","2026-01-15",10.23,{accountId:"save",category:"Groceries"})]));eq(r.totals.spending,301023);eq(r.totals.result,508977);eq(r.totals.difference,0);});
  check("Refunds reduce consumption exactly once and signed cents are preserved",()=>{const r=y(annual([...cr,tx("refund","2026-02-08",-12.34,{refund:true})]));eq(r.totals.spending,298766);eq(r.totals.result,511234);eq(r.totals.movement,2581234);eq(r.totals.difference,0);});
  check("Calendar view cannot fall back to salary-cycle annual sums or substitute unknown figures",()=>{const fs=extract(frontend,"calendarReports","\nfunction yearMoney");const data=new Function(fs+"\nreturn calendarYearData;")();eq(data({bankHistory:{periods:[{month:"2026-02-01"}]}},"2026"),null);eq(data({calendarHistory:annual()},"2026").totals.result,510000);eq(frontend.includes("historyAnnualTotals("),false);eq(frontend.includes('amount("yearResult",b?.closing,true)'),true);});
@@ -365,6 +365,11 @@ function runAccountingRegression(backend,frontend){
  });
  check("Salary history never guesses a calendar period when payday evidence is missing",()=>{
   const result=calendarLib.calendarYearHistory(cs,{rows:cr,blocks},{rows:[]},"2026-02-28",{links:new Map()},cb,"2026-01-01",{mode:"salary",periods:[]});eq(result.years.length,0);
+ });
+ check("Raw bank cash is unaffected by unmatched manual Budget entries and forecast agreements",()=>{
+  const base=y();
+  const proposed=y(annual([...cr,tx("planned-income","2026-02-20",-8888,{accountingManual:true,accountingClass:"extra-income"}),tx("planned-spend","2026-02-21",7777,{accountingManual:true,accountingClass:"spending"})],blocks,{...cs,agreements:[...cs.agreements,{kind:"expense",expected:9999,samples:[]}]}));
+  eq(JSON.stringify(proposed),JSON.stringify(base));
  });
  return tests;
 }

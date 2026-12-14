@@ -2102,6 +2102,8 @@ function historyPendingPurchases(state,archive,ledger,bank,date){
  return [...byRef.values()].filter(p=>!conflicts.has(p.id)&&!(p.source==="pending"&&(futureRefs.has(p.id)||futureCandidates.some(q=>q.accountId===p.accountId&&q.amount===p.amount&&Math.abs(Date.parse(q.booking||q.date)-Date.parse(p.date))<=7*86400000)))&&!booked.some(r=>r.accountId===p.accountId&&Number.isFinite(r.amount)&&-minor(r.amount)===p.amount&&Math.abs(Date.parse(r.date)-Date.parse(p.date))<=7*86400000));
 }
 function calendarYearHistory(state,archive,ledger,today,analysis,bank,reportingStart=HISTORY_REPORTING_START,info=null){
+ // Only observed bank records are historical evidence. Unmatched manual Budget entries are not Rådata.
+ archive={...archive,rows:(archive.rows||[]).filter(r=>!r.accountingManual)};
  const blocks=archive.blocks||[],excluded=excludedAccountIds(state);
  const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d+"T00:00:00Z").toISOString().slice(0,10)===d;
  const snapshot=calendarBankSnapshot(bank,today),lastFetch=state.lastFetch?.to;
