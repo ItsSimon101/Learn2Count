@@ -19,6 +19,10 @@ Read alongside AGENTS.md before changing financial behavior. **Rådata is the so
 
 Backend symbols live in `supabase/functions/learn2count-bank/index.ts` unless stated otherwise. The `.mjs` engines are in the same directory; each uses explicit injected dependencies. The edge-function entry point imports them; release all four files with index.ts. The accounting tests import the actual module code. The frontend is a static classic-script app. `history-ui.js` and `raw-bank-ui.js` load before the main inline script; callbacks and render functions run after shared state initializes. Do not initialize UI-dependent work at module load. Do not duplicate these functions in index.html.
 
+## Shared interface and responsiveness
+
+`learn2count.css` contains the original application, electricity, shopping and shared UI cascade in one external stylesheet. Keep shared tokens and components there rather than adding inline style blocks. `ui-state.js` preserves keyed disclosure state on a same-scope refresh and decides whether a cached page needs warming. Loaded inactive views are not refreshed just because their periodic TTL expires; missing or invalidated Budget, Forbrug, planning and settings views are still warmed in the background. Rådata is fetched when visited or explicitly refreshed. Existing financial request serialization is deliberately retained; planning edits remain local while a read is in flight and use the existing merge/save path. Use the actual browser smoke tests for navigation, editing and financial display.
+
 ## Current technical debt — not authoritative alternatives
 
 - `historicalCash` / API `bankHistory`: still used by closed Budget periods, historical details, planning and exports. It is not the canonical Historik year/month report; do not delete or silently repurpose it until consumers are migrated.

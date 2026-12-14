@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'index.html'
+      - 'learn2count.css'
+      - 'ui-state.js'
       - '*-ui.js'
       - 'supabase/functions/learn2count-bank/**'
       - 'tests/**'
