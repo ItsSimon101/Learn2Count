@@ -451,3 +451,24 @@ body{background:var(--bg);color:var(--ink)}.card{border-radius:var(--radius);box
 @media(min-width:981px){#planning .ux-plan-quick{align-items:start}}
 @media(max-width:700px){#planning .ux-plan-quick{grid-template-columns:minmax(0,1fr);gap:8px}#planning .ux-plan-quick>.preset-section{padding:8px 14px}#planning .ux-plan-quick .plan-actions>button{padding-inline:10px}#history .year-month-head{min-height:56px}#app .ux-budget-list .agreement-summary .budget-small{line-height:1.3}}
 @media(prefers-reduced-motion:reduce){#app *,#app *::before,#app *::after{scroll-behavior:auto!important;animation-duration:0.01ms!important;transition-duration:0.01ms!important}}
+
+/* Desktop refinement from the first rendered review. Keep controls near their results. */
+@media(min-width:981px){
+ #budget .ux-budget-hero:has(>.budget-kpis){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);column-gap:28px;row-gap:4px;align-items:start}
+ #budget .ux-budget-hero:has(>.budget-kpis)>:not(.budget-kpis):not(.budget-total):not(.muted:first-child){grid-column:1/-1}
+ #budget .ux-budget-hero:has(>.budget-kpis)>.muted:first-child{grid-column:1;grid-row:1}
+ #budget .ux-budget-hero:has(>.budget-kpis)>.budget-total{grid-column:1;grid-row:2;margin:0}
+ #budget .ux-budget-hero>.budget-kpis{grid-column:2;grid-row:1/3;align-self:stretch;border:0;border-left:1px solid var(--line);margin:0;padding:4px 0 4px 24px;align-items:center}
+ #planning .ux-forecast{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);column-gap:28px;row-gap:8px;align-items:start}
+ #planning .ux-forecast-scope,#planning .ux-forecast>.ux-note,#planning .ux-forecast-context,#planning .ux-forecast>.ux-freshness,#planning .ux-forecast-note{grid-column:1/-1}
+ #planning .ux-forecast-primary{grid-column:1;align-self:center}
+ #planning .ux-forecast-rows{grid-column:2;border-top:0;border-left:1px solid var(--line);padding:0 0 0 24px;gap:0}
+ #planning .ux-forecast-actions>button{flex:0 1 auto;min-width:160px;padding-inline:20px}
+}
+@media(min-width:701px){
+ #spending .ux-spend-period-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+ #spending .ux-spend-period-bar .spend-period{display:flex;flex-wrap:wrap;gap:8px;margin:0;align-items:center}
+ #spending .ux-spend-period-bar select{width:auto;min-width:180px;max-width:100%}
+ #spending .ux-spend-period-bar input[type=date]{width:auto;min-width:135px}
+ #spending .ux-spend-period-bar button{width:auto;min-height:44px}
+}

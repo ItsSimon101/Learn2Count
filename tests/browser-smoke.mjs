@@ -75,10 +75,32 @@ const exercise=String.raw`
   const initial=planCalculate(basis,planDraft).at(-1).savingsClosing;
   assert($("planContent").querySelector(".ux-forecast-primary>strong").textContent===planMoney(initial),"Planning figure changed");
   $("planContent").querySelector('[data-plan-section="spending"]').open=true;
-  const inp=$("planSpending");inp.focus();planBusy=true;inp.value="8000";inp.dispatchEvent(new Event("input",{bubbles:true}));
-  assert(planDraft.spending===800000&&document.activeElement===inp,"Planning input blocked or focus lost during read");
-  assert($("planContent").querySelector(".ux-forecast-primary>strong").textContent===planMoney(planCalculate(basis,planDraft).at(-1).savingsClosing),"Local preview not updated");
-  planBusy=false;planDirty=false;clearTimeout(planTimer);planTimer=null;inp.blur();
+  // Exercise an actual delayed request, tab navigation, failed save and successful retry.
+  const realBankCall=bankCall,realWarmSchedule=warmSchedule,realPlanSchedule=planSchedule;
+  user={id:"synthetic-ui-fixture"};warmSchedule=()=>{};planSchedule=()=>{};
+  let resolveRead,saveCount=0;
+  bankCall=(action,payload)=>{
+   if(action==="budget_plan_status")return new Promise(resolve=>{resolveRead=resolve;});
+   if(action==="budget_plan_save"){saveCount++;if(saveCount===1)return Promise.reject(Error("Fiktiv netværksfejl"));return Promise.resolve({basis,accounting,settings:{...payload,version:3}});}
+   return Promise.reject(Error("Unexpected synthetic request: "+action));
+  };
+  const pendingRead=requestPlanning();
+  const inp=$("planSpending");inp.focus();inp.value="8000";inp.dispatchEvent(new Event("input",{bubbles:true}));
+  assert(planBusy&&planDraft.spending===800000&&document.activeElement===inp,"Planning input blocked or focus lost during read");
+  const expected=planCalculate(basis,planDraft);
+  assert($("planContent").querySelector(".ux-forecast-primary>strong").textContent===planMoney(expected.at(-1).savingsClosing),"Local forecast not updated");
+  assert($("planContent").querySelector("button[data-plan-month]:last-child strong:last-child").textContent===planWholeMoney(expected.at(-1).savingsClosing),"Local period table not updated");
+  inp.blur();setPage("history");assert(!$("history").hidden&&planBusy,"Navigation blocked during background request");setPage("planning");
+  resolveRead({basis,accounting,settings:{...settings,version:2}});
+  await pendingRead;
+  assert(planDraft.spending===800000&&planData.settings.spending===700000&&planDirty,"Late read overwrote local draft");
+  await savePlanning();
+  assert(planDirty&&planDraft.spending===800000&&$("planStatus").textContent.includes("Fiktiv netværksfejl"),"Failed save discarded draft");
+  await savePlanning();
+  assert(!planDirty&&planData.settings.spending===800000&&saveCount===2,"Retry did not confirm exactly one save");
+  sessionStorage.removeItem(planStorageKey("pending"));sessionStorage.removeItem(planStorageKey("ui"));
+  user=null;bankCall=realBankCall;warmSchedule=realWarmSchedule;planSchedule=realPlanSchedule;
+  clearTimeout(planTimer);planTimer=null;clearTimeout(warmTimer);warmTimer=null;
   const planOverflow=document.documentElement.scrollWidth>innerWidth+2;
   assert(!budgetOverflow&&!spendOverflow&&!planOverflow,"Financial view overflow at "+innerWidth+"px");
   window.__l2cSmoke.pages=["budget","spending","planning","history","rawdata"];
