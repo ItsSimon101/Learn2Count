@@ -352,6 +352,20 @@ function runAccountingRegression(backend,frontend){
   const r=calendarLib.calendarYearHistory(state,{rows,blocks:bs},{rows:[]},"2029-01-02",{links:new Map()},bank);
   eq(r.years.length,4);eq(r.years[0].from,"2026-12-01");eq(r.years[0].totals.income,10000);eq(r.years[0].bank.closing,10000);eq(r.years.at(-1).totals.income,20000);
  });
+ check("Salary-funded December starts November 27, uses actual flows, and carries its closing into January once",()=>{
+  const through="2026-12-30",rows=[tx("before","2026-11-26",-9999,{accountingClass:"extra-income"}),tx("salary","2026-11-27",-20000,{accountingClass:"extra-income"}),tx("partner","2026-11-30",-6200,{accountingClass:"extra-income"}),tx("dec-spend","2026-12-03",3000,{category:"Groceries"}),tx("dec-income","2026-12-11",-1819,{accountingClass:"extra-income"}),tx("next-pay","2026-12-30",-21000,{accountingClass:"extra-income"})];
+  const blocks=["2026-11-01","2026-12-01"].map(month=>({month,requestedFrom:month,checkedThrough:through,skipped:0,unidentified:0}));
+  const state={lastFetch:{to:through},pendingBankSnapshot:{date:through,futureComplete:true,futureBooked:[{ref:"future-bill",accountId:"pay",booking:"2027-01-03",amount:-40000,purchaseDate:null}],accounts:[{accountId:"pay",ok:true,rows:[]}]}};
+  const bank={enabled:true,bookedTotal:46619,expectedCount:1,accounts:[{id:"pay",booked:{date:through,amount:46619}}]};
+  const info={mode:"salary",periods:[{month:"2026-11-01",from:"2026-10-29",to:"2026-11-26"},{month:"2026-12-01",from:"2026-11-27",to:"2026-12-29"},{month:"2027-01-01",from:"2026-12-30",to:through}]};
+  const result=calendarLib.calendarYearHistory(state,{rows,blocks},{rows:[]},through,{links:new Map()},bank,"2026-12-01",info);
+  const [dec,jan]=result.years;
+  eq(dec.months.length,1);eq(dec.months[0].month,"2026-12-01");eq(dec.from,"2026-11-27");eq(dec.to,"2026-12-29");eq(dec.totals.income,2801900);eq(dec.totals.spending,300000);eq(dec.bank.opening,100000);eq(dec.bank.closing,2601900);eq(dec.bank.difference,0);
+  eq(jan.year,"2027");eq(jan.from,"2026-12-30");eq(jan.totals.income,2100000);eq(jan.totals.expense,0);eq(jan.bank.opening,dec.bank.closing);eq(jan.bank.closing,4701900);eq(jan.bank.difference,0);
+ });
+ check("Salary history never guesses a calendar period when payday evidence is missing",()=>{
+  const result=calendarLib.calendarYearHistory(cs,{rows:cr,blocks},{rows:[]},"2026-02-28",{links:new Map()},cb,"2026-01-01",{mode:"salary",periods:[]});eq(result.years.length,0);
+ });
  return tests;
 }
 
