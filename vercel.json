@@ -1,5 +1,5 @@
 {
-  "buildCommand": "node --check history-ui.js && node --check raw-bank-ui.js && node tests/accounting-reconciliation.mjs && node --check shopping-ui.js && node --test scripts/shopping.test.cjs",
+  "buildCommand": "node --check ui-state.js && node --check history-ui.js && node --check raw-bank-ui.js && node tests/accounting-reconciliation.mjs && node --check shopping-ui.js && node --test scripts/shopping.test.cjs",
   "functions": {
     "api/shopping.js": {
       "maxDuration": 60

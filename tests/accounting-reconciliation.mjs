@@ -398,7 +398,7 @@ function runAccountingRegression(backend,frontend){
 }
 
 const backend=readFileSync(new URL("../supabase/functions/learn2count-bank/index.ts",import.meta.url),"utf8");
-const frontend=["../index.html","../history-ui.js","../raw-bank-ui.js"].map(path=>readFileSync(new URL(path,import.meta.url),"utf8")).join("\n");
+const frontend=["../index.html","../history-ui.js","../raw-bank-ui.js","../ui-state.js","../learn2count.css"].map(path=>readFileSync(new URL(path,import.meta.url),"utf8")).join("\n");
 const passed=runAccountingRegression(backend,frontend);
 for(const name of passed)console.log("PASS "+name);
 console.log(passed.length+" accounting regression checks passed");
