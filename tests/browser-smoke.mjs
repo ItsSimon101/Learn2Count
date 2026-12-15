@@ -56,6 +56,8 @@ const exercise=String.raw`
   budgetData={...budgetData,connected:true,month:period.month,period,cycle:{ready:true,mode:"salary",currentMonth:period.month,periods:[period]},lastSync:"2026-12-14T12:00:00Z",rows,agreements:rows.map(r=>({...r,active:true,samples:[]})),suggestions:[],history:[],projection:{income:27000,expense:13000,savings:6000},accounting};
   $("budgetMonth").value="2026-12";setPage("budget");renderBudget();
   assert($("budgetContent").querySelector(".budget-total").textContent===money(340000),"Budget display changed");
+  assert(!$("budgetContent").querySelector('[data-ux-group="Afstemning"]')&&!$("budgetContent").textContent.includes("Bank synkroniseret"),"Reconciliation block returned to Budget");
+  assert($("budgetContent").querySelector('[data-kind="income"]>summary>span').textContent==="Faste indtægter","Recurring income label changed");
   const balanceCard=$("budgetContent").querySelector(".balance-card");
   assert(balanceCard&&balanceCard.querySelector(".budget-total").textContent===money(340000),"Current balance missing from card");
   assert(balanceCard.querySelector(".budget-kpis .negative").textContent===money(-460000),"Spending must be shown as an outflow");
