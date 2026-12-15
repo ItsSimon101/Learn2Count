@@ -89,7 +89,64 @@ const exercise=String.raw`
   spendData={...selectedPeriod,to:spendToday(),accounting,allowanceProjected:true};renderSpending();
   assert(document.querySelector(".spend-headline").textContent===money(accounting.spending),"Current spending must use Budget accounting");
   assert(document.querySelector(".spend-available").textContent===money(accounting.current),"Current disposable balance mismatch");
-  spendData=selectedPeriod;renderSpending();
+  // The spending plan is independent of the household balance and list filters.
+  const planOwner={id:"spend-test"};
+  user=planOwner;
+  const spendingPlan={basis:{current:period.month},settings:{spending:600000,entries:[{kind:"spending",month:period.month,amount:700000}]}};
+  uxGlance={uid:user.id,data:spendingPlan};
+  const purchase=(id,merchant,category,amount,extra={})=>({...spendingRows[0],id,merchant,merchantId:id,category,amount,...extra});
+  const sample=[purchase("market","Købmand","Dagligvarer",4000),purchase("ride","Tog","Transport",600),
+   purchase("skip","Overførsel","Ikke forbrug",8800,{excluded:true})];
+  spendData={...spendData,rows:sample,categories:["Dagligvarer","Transport","Ikke forbrug"],coverageComplete:true,
+   coverage:selectedPeriod.coverage.map(x=>({...x,checkedThrough:x.to}))};
+  renderSpending();
+  const amount=()=>document.querySelector("#spendContent .budget-total").textContent;
+  assert(amount()===money(240000)&&document.querySelector(".spend-available").textContent===money(340000),"Spending target confused with disposable cash");
+  assert(document.querySelector("#spendContent [role=progressbar]").getAttribute("aria-valuenow")==="66","Wrong spending budget progress");
+  const mode=k=>$("spendContent").querySelector('[data-spend-view="'+k+'"]');
+  assert(document.documentElement.scrollWidth<=innerWidth+2,"Active spending card overflow");
+  const layout=$("spendContent").querySelector(".spend-layout");
+  assert(layout.querySelector(":scope > .spend-ledger")&&
+   (innerWidth<=760||layout.querySelector(".spend-ledger").offsetLeft>layout.querySelector(".spend-overview").offsetLeft),"Purchase list detached from summary");
+  mode("merchant").click();
+  assert(mode("merchant").getAttribute("aria-pressed")==="true"&&$("spendList").querySelector("summary").textContent.includes("Købmand"),"Merchant view unavailable");
+  mode("transaction").click();
+  assert($("spendList").querySelectorAll(".spend-transaction").length===2,"Excluded row counted");
+  $("spendSearch").value="Tog";$("spendSearch").dispatchEvent(new Event("input",{bubbles:true}));
+  assert(amount()===money(240000)&&$("spendList").querySelector(".ux-subtotal").textContent.includes(money(-60000)),"Search changed the period or omitted matching subtotal");
+  $("spendList").querySelector("[data-spend-clear]").click();
+  assert(mode("transaction").getAttribute("aria-pressed")==="true"&&document.activeElement===$("spendSearch"),"Filter reset changed view or lost focus");
+  mode("category").click();
+  spendData.rows=[purchase("secret","Private shop","Shopping",45,{privateMask:1}),purchase("refund","Retur","Transport",-39.95,{attributedRefund:true})];
+  renderSpendList();
+  assert(!$("spendList").textContent.includes("Private shop")&&$("spendList").textContent.includes("••• kr.")&&$("spendList").querySelector("summary .positive").textContent.includes(money(3995)),"Masked spending or refund sign broken");
+  spendData.accounting={...accounting,spending:715050};renderSpending();
+  assert(amount()===money(15050)&&$("spendContent").textContent.includes("Over budget"),"Over-budget amount incorrect");
+  uxGlance={uid:user.id,data:{...spendingPlan,basis:{current:"2027-01-01"}}};refreshSpendCard();
+  assert(amount()===money(715050),"Plan crossed budget months");
+  uxGlance={uid:"different",data:spendingPlan};renderSpending();
+  assert(amount()===money(715050),"Plan crossed user scope");
+  uxGlance={uid:user.id,data:spendingPlan};
+  spendData.accounting={...accounting,spending:null};renderSpending();
+  assert(amount()==="—","Missing spending shown as zero");
+  const originalBankCall=bankCall,originalSchedule=warmSchedule;
+  warmSchedule=()=>{};spendData=null;
+  bankCall=async()=>{throw Error("Fiktiv netværksfejl")};
+  const failed=spendRequest();
+  assert($("spendContent").textContent.includes("Henter forbrug"),"Loading state omitted");
+  await failed;
+  assert($("spendStatus").classList.contains("error")&&$("spendContent").querySelector("[data-spend-retry]"),"Retry missing after failed read");
+  bankCall=async()=>selectedPeriod;await spendRequest();
+  assert(!$("spendStatus").classList.contains("error"),"Retry failed");
+  bankCall=async()=>{throw Error("Fiktiv netværksfejl")};await spendRequest();
+  assert(amount()===money(460000)&&$("spendStatus").textContent.includes("sidst hentede"),"Refresh erased the last usable period");
+  bankCall=originalBankCall;warmSchedule=originalSchedule;spendFeedback("");
+  assert(amount()===money(460000)&&!$("spendContent").querySelector("[role=progressbar]"),"Current target shown on historical period");
+  uxGlance=null;user=null;
+  $("spendPeriod").value="custom";$("spendPeriod").dispatchEvent(new Event("change",{bubbles:true}));
+  assert(!$("spendFrom").hidden&&$("spendBudgetMonth").closest(".spend-period").hidden,"Custom dates mixed with salary selector");
+  spendPeriod="budget";renderSpending();
+
   const picker=$("spendPeriod").closest("details");
   assert(!picker.open&&picker.querySelector("summary").textContent.includes("27.11.2026"),"Period must be visible before opening controls");
   picker.querySelector("summary").click();renderSpending();

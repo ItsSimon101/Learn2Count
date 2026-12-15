@@ -455,11 +455,8 @@ body{background:var(--bg);color:var(--ink)}.card{border-radius:var(--radius);box
 #budget .agreement-value{text-align:right}
 #budget .agreement-summary .budget-small{font-size:12px}
 #app .ux-date-range,#app .ux-freshness,#app .ux-period-type{font-size:12px}
-#spending .spend-group>summary{min-height:48px;padding:9px 0}
 #spending .spend-nested{padding-left:12px;border-left:1px solid var(--line);margin:0 0 8px 2px}
-#spending .spend-bar{height:4px}
 #spending #spendSearch,#rawSearch{min-height:44px}
-#spending .ux-filter{margin-top:8px}
 #history .year-month-head{min-height:52px;font-variant-numeric:tabular-nums}
 #history .year-month-head strong{font-weight:650}
 #rawdata .raw-record>summary{min-height:44px;padding:9px 0;gap:12px}
@@ -497,7 +494,7 @@ body{background:var(--bg);color:var(--ink)}.card{border-radius:var(--radius);box
  #spending .ux-spend-period-bar button{width:auto;min-height:44px}
 }
 
-/* The engraved surface is reserved for the current Budget balance. */
+/* Shared engraved Budget and Forbrug cards. */
 html .brand .logo, html .auth .logo {
  background:transparent url("/icon.svg") no-repeat center / contain;
 }
@@ -577,28 +574,83 @@ html .brand .logo, html .auth .logo {
 .budget-one-offs h3 { margin:0; font-size:1rem; }
 .budget-one-offs > section + section { margin-top:1rem; }
 
-/* Spending uses a flat statement layout, with the selected period above its figures. */
-#spending .spend-overview { padding:0 0 16px; border-bottom:1px solid var(--line); }
-#spending .spend-period-picker { margin:0 0 14px; }
-#spending .spend-period-picker > summary {
- display:flex; align-items:center; justify-content:space-between; gap:16px;
- min-height:44px; cursor:pointer; font-size:.84rem; color:var(--muted);
+/* Forbrug keeps the period and the purchase list side by side where space permits. */
+#spending > .heading { margin-bottom:0; }
+#spendSync { border:1px solid var(--line); background:var(--surface); color:var(--ink); min-height:44px; }
+.spend-layout { display:grid; gap:16px; margin:4px 0 24px; }
+.spend-overview, .spend-ledger { min-width:0; overflow-wrap:anywhere; }
+.spend-period-picker { margin:0 0 10px; }
+.spend-period-picker > summary {
+ display:flex; align-items:center; justify-content:space-between; gap:10px;
+ min-height:44px; cursor:pointer; font-size:.8rem; color:var(--muted);
 }
-#spending .spend-period-picker > summary strong { color:var(--ink); white-space:nowrap; text-decoration:underline; text-underline-offset:4px; }
-#spending .spend-overview-figures { display:flex; flex-wrap:wrap; align-items:end; gap:14px 40px; }
-#spending .spend-overview-figures > div { display:grid; gap:4px; min-width:0; }
-#spending .spend-overview-figures strong { font-variant-numeric:tabular-nums; line-height:1.13; }
-#spending .spend-headline { font-size:clamp(2rem,7.6vw,3.8rem); letter-spacing:-.05em; }
-#spending .spend-available { font-size:clamp(1.2rem,3.4vw,1.7rem); letter-spacing:-.03em; }
-#spending .spend-overview > .budget-kpis { display:flex; flex-wrap:wrap; gap:12px 24px; padding-top:12px; }
-#spending .spend-overview > .budget-kpis span { font-size:.78rem; }
-#spending .spend-ledger { margin:24px 0; min-width:0; }
-#spending .spend-ledger > h2 { font-size:1.4rem; margin:0 0 12px; letter-spacing:-.025em; }
-#spending .spend-ledger .ux-spend-heading { background:transparent; padding-inline:0; border-bottom:1px solid var(--line); }
-#spending .spend-group > summary { min-height:58px; }
-#spending .spend-group .spend-bar { height:3px; margin-top:6px; }
-@media(min-width:701px) {
- #spending .spend-ledger { display:grid; grid-template-columns:minmax(0,1fr) minmax(210px,.55fr); column-gap:18px; align-items:start; }
- #spending .spend-ledger > :is(h2,#spendList) { grid-column:1/-1; }
- #spending .spend-ledger > .ux-filter { margin:0; }
+.spend-period-picker > summary strong { color:var(--ink); white-space:nowrap; text-decoration:underline; text-underline-offset:4px; }
+.spend-period-picker .spend-period { min-width:0; }
+#spending .balance-card { grid-template-columns:minmax(0,1fr); font-variant-numeric:tabular-nums; }
+#spending .balance-card > .muted { color:var(--ink); font-size:.94rem; padding-right:34px; }
+#spending .spend-stats { display:flex; gap:8px 14px; align-items:end; flex-wrap:wrap; }
+.spend-stats > div { flex:1 1 max-content; min-width:0; display:grid; gap:3px; }
+.spend-stats > div:last-child:not(:only-child) { text-align:right; }
+.spend-stats .muted { font-size:.8rem; }
+.spend-stats strong { font-size:clamp(1rem,4.6vw,1.3rem); letter-spacing:-.025em; }
+#spending .balance-card .ux-progress { height:5px; background:var(--balance-rule); margin:6px 0 12px; }
+.spend-stats:first-child { border-top:1px solid var(--balance-rule); padding-top:11px; }
+#spending .spend-context > summary { border-bottom:1px solid var(--line); min-height:50px; }
+.spend-context[open] > summary { margin-bottom:12px; }
+#spending .agreement-summary { gap:8px; grid-template-columns:minmax(0,1fr) fit-content(57%) 12px; }
+#spending .agreement-summary > strong { text-align:right; font-variant-numeric:tabular-nums; }
+#spending :is(.spend-context,.spend-group)[open] > summary::after { transform:rotate(90deg); }
+#spending .spend-group > summary { min-height:60px; padding:10px 0; row-gap:4px; }
+#spending .spend-group > summary .muted { margin-left:4px; font-size:.8rem; white-space:nowrap; }
+#spending .spend-bar { grid-column:1/3; margin:0; max-width:none; height:3px; }
+#spending .spend-group > summary::after { grid-area:1/3; }
+.spend-ongoing { display:block; }
+.spend-overview > p { margin:10px 0 0; }
+#spending .spend-nested .spend-bar { display:none; }
+#spending .spend-nested .spend-group > summary { min-height:48px; }
+.spend-views {
+ display:flex; align-items:stretch; padding:3px; gap:2px; border-radius:12px;
+ background:var(--soft); margin-bottom:12px;
+}
+#spending .spend-views button {
+ flex:1 1 auto; min-width:0; padding:7px 4px; min-height:44px; border:0;
+ background:transparent; color:var(--muted); font-size:clamp(.8rem,3.55vw,.93rem);
+ font-weight:550; letter-spacing:-.015em; overflow-wrap:anywhere;
+}
+#spending .spend-views button[aria-pressed=true] {
+ color:var(--ink); font-weight:700; background:var(--surface);
+ box-shadow:0 1px 3px #0002,inset 0 0 0 1px var(--line); border-radius:9px;
+}
+.spend-tools { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:8px; margin-bottom:12px; }
+.spend-tools svg { width:18px; height:18px; flex:none; }
+.spend-search { position:relative; margin:0; }
+.spend-search svg { position:absolute; left:12px; top:50%; transform:translateY(-50%); pointer-events:none; color:var(--muted); }
+#spending #spendSearch { padding-left:38px; margin:0; height:44px; }
+#spendSearch::placeholder { color:var(--muted); opacity:1; }
+.spend-filters { display:contents; }
+.spend-filters > summary {
+ display:flex; gap:7px; align-items:center; cursor:pointer; min-height:44px; padding:6px 12px;
+ border:1px solid var(--control-border); background:var(--surface); border-radius:9px; font-weight:600;
+}
+.spend-filters[open] > summary { background:var(--accent); color:var(--on-accent); }
+.spend-filters::details-content { grid-column:1/-1; }
+.spend-filters > :not(summary) { grid-column:1/-1; }
+.spend-filters .spend-filter { grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); margin:0; }
+.spend-filters label { margin:0; min-width:0; }
+.spend-filters select { min-width:0; width:100%; min-height:44px; }
+.spend-filters .spend-check { min-height:44px; cursor:pointer; }
+#spendList .ux-subtotal { display:flex; justify-content:space-between; gap:8px; align-items:baseline; margin:12px 0; }
+#spendList .ux-subtotal span { font-size:.86rem; color:var(--muted); }
+@media(min-width:761px) {
+ .spend-layout { grid-template-columns:minmax(310px,37%) minmax(0,1fr); gap:clamp(24px,4vw,48px); align-items:start; margin-top:18px; }
+ .spend-layout .balance-card { min-height:clamp(210px,21vw,248px); }
+ #spending .balance-card .budget-total { font-size:clamp(40px,4.7vw,60px); }
+}
+@media(max-width:760px) {
+ .spend-layout { grid-template-columns:minmax(0,1fr); }
+ .spend-overview { width:100%; max-width:480px; margin-inline:auto; }
+}
+@media(max-width:355px) {
+ #spending .spend-views button { font-size:.75rem; padding-inline:2px; }
+ #spending .spend-period { grid-template-columns:minmax(0,1fr); }
 }
