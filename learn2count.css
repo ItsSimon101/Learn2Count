@@ -358,9 +358,8 @@ h2{font-size:19px;letter-spacing:-.02em;line-height:1.35}
 /* Financial UI and responsive styles */
 
 /* Learn2Count: shared UI/UX system. Preserve the existing light and dark themes. */
-:root{--radius:12px;--accent:#2456a5;--soft:#eaf0fa;--positive:#087c3c;--shadow:0 1px 3px #17201f05;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px}
-html[data-theme=dark]{--accent:#a9c6ff;--soft:#26344a;--positive:#44dc82;--shadow:0 1px 3px #00000012}
-.positive{color:var(--positive)}.saving{color:var(--positive)}button.primary{color:#fff;background:#2456a5}html[data-theme=dark] button.primary{color:#101c30;background:#a9c6ff}
+:root{--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px}
+.positive{color:var(--positive)}.saving{color:var(--saving)}button.primary{color:var(--on-accent);background:var(--accent)}
 .card{box-shadow:var(--shadow);background:var(--surface);border-color:var(--line)}.finance-hero,.hero{background:var(--surface)!important;background-image:none!important}
 #app .heading h1{font-size:clamp(24px,3vw,30px);letter-spacing:-.035em}.heading{margin-bottom:14px}.sectionhead h2{font-size:17px;font-weight:650}.budget-total{font-variant-numeric:tabular-nums;letter-spacing:-.04em}
 .status:empty{display:none}.status{margin:5px 0 10px}.status.error{color:var(--red)}.budget-pad{padding:18px}.budget-kpis{gap:12px}
@@ -394,9 +393,23 @@ html[data-theme=dark]{--accent:#a9c6ff;--soft:#26344a;--positive:#44dc82;--shado
 /* Keep the seven desktop destinations within tablet width. */
 @media(min-width:701px) and (max-width:980px){#app>.nav{display:flex;flex-wrap:nowrap;gap:2px;overflow:visible}#app>.nav>button{flex:1 1 0;min-width:0;padding:10px 4px;font-size:clamp(11px,1.65vw,14px);white-space:nowrap}#app>.nav>button>svg{display:none}#app>.nav>#moreNav{display:none}}
 
-/* Learn2Count 3.8 — restrained financial ledger. Shared roles, not page-specific decoration. */
-:root{--bg:#f4f6f9;--surface:#fff;--ink:#172335;--muted:#586779;--line:#dce2e9;--accent:#2456a5;--soft:#eaf0fa;--radius:12px;--shadow:none;--warning:#805b09;--focus-ring:#2456a5}
-html[data-theme=dark]{--bg:#11161e;--surface:#1a222e;--ink:#f2f5f9;--muted:#b4c1d2;--line:#344153;--accent:#a9c6ff;--soft:#253552;--positive:#58db91;--red:#ff9b9b;--warning:#f1c979;--focus-ring:#a9c6ff;--shadow:none}
+/* Shared graphite palette. Financial status colours retain their semantic roles. */
+:root {
+ --bg:#f4f5f3; --surface:#fff; --ink:#1d2121; --muted:#565f5e; --line:#d5dad7;
+ --accent:#353e3c; --on-accent:#fff; --soft:#e6eae7; --saving:#424e4a;
+ --positive:#17663f; --red:#a53935; --warning:#795c16; --control-border:#818b86;
+ --focus-ring:var(--accent); --radius:12px; --shadow:none;
+ --balance-surface:linear-gradient(116deg,#f6f7f5,#e2e5e2 65%,#cbd0cc);
+ --balance-rim:#959d98; --balance-rule:#b7bfba;
+}
+html[data-theme=dark] {
+ --bg:#141617; --surface:#1d2021; --ink:#f3f4f2; --muted:#b1b8b5; --line:#353a39;
+ --accent:#d5d9d7; --on-accent:#222725; --soft:#2c3130; --saving:#d2d7d4;
+ --positive:#95d3b1; --red:#fc9994; --warning:#e8c67a; --control-border:#737c77;
+ --focus-ring:var(--accent); --shadow:none;
+ --balance-surface:linear-gradient(116deg,#373b3a,#272a2a 52%,#434846);
+ --balance-rim:#747c78; --balance-rule:#59605d;
+}
 body{background:var(--bg);color:var(--ink)}.card{border-radius:var(--radius);box-shadow:none;background:var(--surface);border:1px solid var(--line)}.budget-pad{padding:18px}.top .logo{border-radius:9px}.top .brand{font-weight:720}.heading{margin-bottom:16px;align-items:center}.heading h1{font-weight:720;letter-spacing:-.035em}.top .top-shortcuts>button{color:var(--ink)}.top .top-shortcuts>button:first-child{color:var(--accent)}
 .nav{border-bottom-color:var(--line)}.nav button.active{background:var(--soft);color:var(--accent)}.nav button:focus-visible,summary:focus-visible,button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}
 .ux-section-kicker{font-size:13px;font-weight:650;color:var(--muted);letter-spacing:0;margin:0 0 10px}.ux-budget-section-label{margin:22px 0 8px}.ux-budget-list{padding:0 16px;margin:0 0 16px}.ux-budget-list>.card{border:0;border-radius:0;box-shadow:none;background:transparent;margin:0;padding:7px 0}.ux-budget-list>.card+.card{border-top:1px solid var(--line)}.ux-budget-list>.card[open]{padding-bottom:12px}.ux-budget-list>details>summary{min-height:44px}.ux-budget-list>details>summary:after{font-size:20px}.ux-budget-hero .budget-total{font-size:clamp(34px,6vw,46px);line-height:1.16;letter-spacing:-.04em;margin:4px 0 16px}.ux-budget-hero .budget-kpis{border-top:1px solid var(--line);padding-top:12px;margin:0 0 10px;gap:14px}.ux-budget-hero .budget-kpis>div{border:0;padding:0;min-width:0;background:transparent}.ux-budget-hero .budget-kpis>div:last-child{grid-column:auto;text-align:right}.ux-budget-hero .budget-kpis strong{display:block;font-variant-numeric:tabular-nums;font-size:17px;font-weight:650}.ux-budget-hero .ux-status-summary{min-height:44px}.ux-quality-label{flex:1;min-width:0;display:grid;gap:2px}.ux-quality-label strong{font-size:13px}.ux-quality-label small{font-size:12px;line-height:1.35;color:var(--muted)}.ux-status-dot.partial{background:var(--warning)}.ux-freshness{font-size:11px;color:var(--muted);margin:7px 0 0}
@@ -411,8 +424,24 @@ body{background:var(--bg);color:var(--ink)}.card{border-radius:var(--radius);box
 .ux-budget-list>.card:first-child{margin-top:0}.ux-budget-list .ux-group>summary>span{font-size:14px}.ux-budget-list .ux-group>summary>strong{font-variant-numeric:tabular-nums;font-size:15px}.ux-plan-back{min-height:44px;color:var(--accent);padding:4px 0;margin:0 0 6px}.ux-plan-back:focus-visible,#planPeriodDetail:focus-visible{outline:2px solid var(--focus-ring);outline-offset:3px}#planPeriodDetail{scroll-margin:16px}.ux-forecast .ux-freshness{margin:0}.ux-forecast>.ux-note.warn{padding:0;color:var(--warning);font-weight:550}.ux-forecast-note.warn{color:var(--red)}#shopDialog .shop-comparison-basis{font-size:12px;color:var(--muted);padding:9px 12px 4px}#shopDialog .shop-unit-comparison{padding:3px 12px 9px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}#shopDialog .shop-unit-comparison>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--ink)}#shopDialog .shop-unit-comparison>summary:before{content:"›";margin-right:8px;color:var(--accent);font-size:18px}#shopDialog .shop-unit-comparison[open]>summary:before{transform:rotate(90deg)}#shopDialog .shop-unit-comparison>span{display:block;padding:3px 0}#shopDialog .shop-empty button{min-height:44px}#shopDialog .shop-group-price small{font-size:10px}
 @media(max-width:700px){#planning .ux-plan-table-scroll:not(.ux-plan-table-expanded) .plan-row.muted{background:transparent;position:static}#planning .ux-plan-table-scroll:not(.ux-plan-table-expanded) button.plan-row{min-height:48px}#planning .ux-plan-table-scroll:not(.ux-plan-table-expanded) button.plan-row[aria-pressed=true]{background:var(--soft);border-radius:5px}#planning .ux-plan-table-scroll:not(.ux-plan-table-expanded) .plan-row[aria-pressed=true] span:first-child{box-shadow:none;padding-left:4px}.ux-plan-table-scroll{scroll-margin-top:12px}.ux-budget-list .ux-group>summary>strong{font-size:14px}}
 
-/* Native date inputs need room for localized month names; avoid a squeezed three-control header. */
-@media(max-width:700px){#budget>.heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}#budget>.heading>h1{grid-column:1;grid-row:1}#budget>.heading .monthnav{display:contents}#budgetMonth{grid-column:1/-1;grid-row:2;width:100%;max-width:100%;min-height:44px;min-width:0}#budgetSync{grid-column:2;grid-row:1;min-height:44px;white-space:nowrap}#budget>.heading{margin-bottom:10px}.ux-budget-list>.card{padding-left:0;padding-right:0}.ux-budget-list .ux-group>summary>span{line-height:1.35}}
+/* Keep the native month picker as the visible mobile heading. */
+@media(max-width:700px) {
+ #budget > .heading { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:center; margin-bottom:8px; }
+ #budget > .heading > h1 { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }
+ #budget > .heading .monthnav { display:contents; }
+ #budgetMonth {
+  grid-column:1; width:100%; min-width:0; max-width:100%; min-height:44px;
+  padding:0 2px; border:0; background:transparent; color:var(--ink);
+  font-size:clamp(19px,5.7vw,29px); font-weight:680; letter-spacing:-.04em;
+ }
+ #budgetMonth::-webkit-calendar-picker-indicator { width:16px; height:16px; margin:0 4px; opacity:.72; }
+ #budgetSync {
+  grid-column:2; min-height:44px; padding-inline:10px; white-space:nowrap;
+  border:1px solid var(--line); background:var(--surface); color:var(--ink);
+ }
+ .ux-budget-list>.card { padding-inline:0; }
+ .ux-budget-list .ux-group>summary>span { line-height:1.35; }
+}
 @media(min-width:701px) and (max-width:980px){#planning .ux-plan-table-toggle{display:inline-flex;min-height:44px;align-items:center;color:var(--accent)}#planning .ux-plan-table-scroll:not(.ux-plan-table-expanded) .plan-table{min-width:0;width:100%}#planning .ux-plan-table-scroll:not(.ux-plan-table-expanded) .plan-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:12px;padding:12px 4px}#planning .ux-plan-table-scroll:not(.ux-plan-table-expanded) .plan-row>:nth-child(n+2):nth-child(-n+6){display:none}}
 .ux-plan-chart-detail>summary{display:flex;align-items:center;justify-content:space-between;list-style:none}.ux-plan-chart-detail>summary::-webkit-details-marker{display:none}.ux-plan-chart-detail>summary:after{content:"›";font-size:20px;line-height:1}.ux-plan-chart-detail[open]>summary:after{transform:rotate(90deg)}
 
@@ -454,11 +483,6 @@ body{background:var(--bg);color:var(--ink)}.card{border-radius:var(--radius);box
 
 /* Desktop refinement from the first rendered review. Keep controls near their results. */
 @media(min-width:981px){
- #budget .ux-budget-hero:has(>.budget-kpis){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);column-gap:28px;row-gap:4px;align-items:start}
- #budget .ux-budget-hero:has(>.budget-kpis)>:not(.budget-kpis):not(.budget-total):not(.muted:first-child){grid-column:1/-1}
- #budget .ux-budget-hero:has(>.budget-kpis)>.muted:first-child{grid-column:1;grid-row:1}
- #budget .ux-budget-hero:has(>.budget-kpis)>.budget-total{grid-column:1;grid-row:2;margin:0}
- #budget .ux-budget-hero>.budget-kpis{grid-column:2;grid-row:1/3;align-self:stretch;border:0;border-left:1px solid var(--line);margin:0;padding:4px 0 4px 24px;align-items:center}
  #planning .ux-forecast{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);column-gap:28px;row-gap:8px;align-items:start}
  #planning .ux-forecast-scope,#planning .ux-forecast>.ux-note,#planning .ux-forecast-context,#planning .ux-forecast>.ux-freshness,#planning .ux-forecast-note{grid-column:1/-1}
  #planning .ux-forecast-primary{grid-column:1;align-self:center}
@@ -471,4 +495,82 @@ body{background:var(--bg);color:var(--ink)}.card{border-radius:var(--radius);box
  #spending .ux-spend-period-bar select{width:auto;min-width:180px;max-width:100%}
  #spending .ux-spend-period-bar input[type=date]{width:auto;min-width:135px}
  #spending .ux-spend-period-bar button{width:auto;min-height:44px}
+}
+
+/* The engraved surface is reserved for the current Budget balance. */
+html .brand .logo, html .auth .logo {
+ background:transparent url("/icon.svg") no-repeat center / contain;
+}
+#app > .nav button.active { background:transparent; color:var(--ink); }
+#budget .ux-budget-hero:has(.balance-card) {
+ background:transparent !important; border:0; padding:0; box-shadow:none;
+}
+.balance-card {
+ position:relative; isolation:isolate; display:grid; align-content:space-between;
+ min-width:0; min-height:clamp(196px,57vw,248px); gap:8px;
+ padding:clamp(16px,4.7vw,24px); border:1px solid var(--balance-rim); border-radius:18px;
+ color:var(--ink); background:var(--balance-surface);
+ box-shadow:inset 0 1px 0 #ffffff17, 0 2px 3px #00000014;
+}
+.balance-card::before {
+ content:""; position:absolute; z-index:-1; inset:0; border-radius:inherit; pointer-events:none;
+ background:url("/balance-engraving.svg") no-repeat right top / min(37%,162px) auto;
+}
+.balance-card::after {
+ content:""; position:absolute; right:22px; top:24px;
+ width:23px; height:8px; border-block:3px solid currentColor;
+ opacity:.7; transform:rotate(-14deg); pointer-events:none;
+}
+#budget .balance-card > .muted { padding-right:42px; color:var(--ink); font-size:.94rem; }
+#app .balance-card .budget-total {
+ margin:0; font-size:clamp(36px,13vw,60px); letter-spacing:-.055em;
+ line-height:1.04; overflow-wrap:anywhere; min-width:0;
+}
+.balance-card .budget-total small { font-size:.43em; font-weight:500; letter-spacing:-.02em; }
+#budget .balance-card .budget-kpis {
+ align-items:end; gap:12px; border-top:1px solid var(--balance-rule); padding-top:11px; margin:4px 0 0;
+}
+#budget .balance-card .budget-kpis > div { text-align:left; }
+#budget .balance-card .budget-kpis .muted { display:block; font-size:.76rem; line-height:1.3; }
+#budget .balance-card .budget-kpis strong {
+ display:block; font-size:clamp(16px,4.6vw,21px); letter-spacing:-.025em; margin-top:4px;
+}
+#budget .ux-budget-hero:has(.balance-card) > .agreement-detail { margin-top:12px; }
+#budget .ux-plan-glance { border:0; padding:3px 0; margin:16px 0 0; }
+#budget .ux-progress { height:5px; background:var(--line); }
+#budget .ux-budget-section-label { font-size:clamp(20px,3vw,24px); margin:22px 0 8px; }
+#app .ux-budget-list, #app .ux-budget-list > .card {
+ border-radius:0; border-inline:0; background:transparent; box-shadow:none;
+}
+#app .ux-budget-list { padding:0; border-block:1px solid var(--line); }
+#app .ux-budget-list > details > summary { gap:8px; }
+#app .ux-budget-list > details > summary > span { display:flex; align-items:center; gap:9px; }
+#app .ux-budget-list > details[data-kind] > summary > span::before {
+ content:""; flex:none; width:24px; height:26px; border-radius:6px; background-color:var(--soft);
+ background-repeat:no-repeat; background-position:center; background-size:16px;
+}
+.ux-budget-list details[data-kind="income"] > summary > span::before,
+.ux-budget-list details[data-kind="expense"] > summary > span::before {
+ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%237d8982' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 16 15 5M6 5h9v9'/%3E%3C/svg%3E");
+}
+.ux-budget-list details[data-kind="expense"] > summary > span::before { transform:scaleY(-1); }
+.ux-budget-list details[data-kind="savings"] > summary > span::before {
+ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%237d8982' stroke-width='1.7' stroke-linecap='round'%3E%3Crect x='3' y='5' width='14' height='12' rx='2'/%3E%3Cpath d='M2 5h16M8 9h4'/%3E%3C/svg%3E");
+}
+#budget .ux-budget-list > details > summary .positive { color:var(--ink); }
+@media (min-width:701px) {
+ #budget .ux-budget-hero:has(.balance-card) {
+  display:grid; grid-template-columns:minmax(282px,440px) minmax(0,1fr);
+  column-gap:clamp(20px,4vw,48px); align-content:start; align-items:start;
+ }
+ #budget .balance-card { grid-column:1; grid-row:1 / span 3; }
+ #budget .ux-budget-hero:has(.balance-card) > :not(.balance-card) { grid-column:2; }
+}
+@media (max-width:700px) {
+ #app > .nav { background:var(--bg); }
+ #app > .nav button.active { position:relative; }
+ #app > .nav button.active::after {
+  content:""; position:absolute; top:-5px; left:calc(50% - 13px);
+  width:26px; height:2px; border-radius:2px; background:var(--accent); pointer-events:none;
+ }
 }
