@@ -70,6 +70,14 @@ const exercise=String.raw`
   };
   assert(balanceAmount(null).textContent==="—"&&balanceAmount(0).textContent===money(0),"Unknown balance conflated with zero");
   assert(balanceAmount(-12345).textContent===money(-12345)&&balanceAmount(-12345).classList.contains("negative"),"Negative balance or decimal currency display changed");
+  const oneOff=()=>$("budgetContent").querySelector('[data-ux-group="Engangsposter"]');
+  assert(!oneOff(),"Empty one-off group shown");
+  budgetData.namedIncome=[{name:"Fiktiv gavepost",amount:25000}];
+  budgetData.manual=[{kind:"expense",name:"Fiktivt køb",amount:90}];
+  renderBudget();
+  assert(oneOff()&&!oneOff().open&&oneOff().querySelectorAll(":scope > section").length===2,"Missing shared disclosure");
+  oneOff().open=true;renderBudget();
+  assert(oneOff().open&&oneOff().textContent.includes(money(25000))&&oneOff().textContent.includes(money(9000)),"Separate one-off totals or disclosure state lost");
   const bill=$("budgetContent").querySelector('[data-ui-key="agreement:bill"]');
   assert(bill,"Budget payment row unavailable");bill.parentElement.open=true;bill.open=true;renderBudget();
   assert($("budgetContent").querySelector('[data-ui-key="agreement:bill"]').open,"Open payment details lost on refresh");

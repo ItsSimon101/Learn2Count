@@ -573,3 +573,6 @@ html .brand .logo, html .auth .logo {
   width:26px; height:2px; border-radius:2px; background:var(--accent); pointer-events:none;
  }
 }
+
+.budget-one-offs h3 { margin:0; font-size:1rem; }
+.budget-one-offs > section + section { margin-top:1rem; }
