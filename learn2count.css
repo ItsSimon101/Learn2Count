@@ -576,3 +576,29 @@ html .brand .logo, html .auth .logo {
 
 .budget-one-offs h3 { margin:0; font-size:1rem; }
 .budget-one-offs > section + section { margin-top:1rem; }
+
+/* Spending uses a flat statement layout, with the selected period above its figures. */
+#spending .spend-overview { padding:0 0 16px; border-bottom:1px solid var(--line); }
+#spending .spend-period-picker { margin:0 0 14px; }
+#spending .spend-period-picker > summary {
+ display:flex; align-items:center; justify-content:space-between; gap:16px;
+ min-height:44px; cursor:pointer; font-size:.84rem; color:var(--muted);
+}
+#spending .spend-period-picker > summary strong { color:var(--ink); white-space:nowrap; text-decoration:underline; text-underline-offset:4px; }
+#spending .spend-overview-figures { display:flex; flex-wrap:wrap; align-items:end; gap:14px 40px; }
+#spending .spend-overview-figures > div { display:grid; gap:4px; min-width:0; }
+#spending .spend-overview-figures strong { font-variant-numeric:tabular-nums; line-height:1.13; }
+#spending .spend-headline { font-size:clamp(2rem,7.6vw,3.8rem); letter-spacing:-.05em; }
+#spending .spend-available { font-size:clamp(1.2rem,3.4vw,1.7rem); letter-spacing:-.03em; }
+#spending .spend-overview > .budget-kpis { display:flex; flex-wrap:wrap; gap:12px 24px; padding-top:12px; }
+#spending .spend-overview > .budget-kpis span { font-size:.78rem; }
+#spending .spend-ledger { margin:24px 0; min-width:0; }
+#spending .spend-ledger > h2 { font-size:1.4rem; margin:0 0 12px; letter-spacing:-.025em; }
+#spending .spend-ledger .ux-spend-heading { background:transparent; padding-inline:0; border-bottom:1px solid var(--line); }
+#spending .spend-group > summary { min-height:58px; }
+#spending .spend-group .spend-bar { height:3px; margin-top:6px; }
+@media(min-width:701px) {
+ #spending .spend-ledger { display:grid; grid-template-columns:minmax(0,1fr) minmax(210px,.55fr); column-gap:18px; align-items:start; }
+ #spending .spend-ledger > :is(h2,#spendList) { grid-column:1/-1; }
+ #spending .spend-ledger > .ux-filter { margin:0; }
+}
