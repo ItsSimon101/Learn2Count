@@ -535,7 +535,6 @@ html .brand .logo, html .auth .logo {
 #budget .balance-card .budget-kpis strong {
  display:block; font-size:clamp(16px,4.6vw,21px); letter-spacing:-.025em; margin-top:4px;
 }
-#budget .ux-budget-hero:has(.balance-card) > .agreement-detail { margin-top:12px; }
 #budget .ux-plan-glance { border:0; padding:3px 0; margin:16px 0 0; }
 #budget .ux-progress { height:5px; background:var(--line); }
 #budget .ux-budget-section-label { font-size:clamp(20px,3vw,24px); margin:22px 0 8px; }
@@ -563,7 +562,7 @@ html .brand .logo, html .auth .logo {
   display:grid; grid-template-columns:minmax(282px,440px) minmax(0,1fr);
   column-gap:clamp(20px,4vw,48px); align-content:start; align-items:start;
  }
- #budget .balance-card { grid-column:1; grid-row:1 / span 3; }
+ #budget .balance-card { grid-column:1; grid-row:1; }
  #budget .ux-budget-hero:has(.balance-card) > :not(.balance-card) { grid-column:2; }
 }
 @media (max-width:700px) {
