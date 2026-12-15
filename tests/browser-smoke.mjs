@@ -56,6 +56,18 @@ const exercise=String.raw`
   budgetData={...budgetData,connected:true,month:period.month,period,cycle:{ready:true,mode:"salary",currentMonth:period.month,periods:[period]},lastSync:"2026-12-14T12:00:00Z",rows,agreements:rows.map(r=>({...r,active:true,samples:[]})),suggestions:[],history:[],projection:{income:27000,expense:13000,savings:6000},accounting};
   $("budgetMonth").value="2026-12";setPage("budget");renderBudget();
   assert($("budgetContent").querySelector(".budget-total").textContent===money(340000),"Budget display changed");
+  const balanceCard=$("budgetContent").querySelector(".balance-card");
+  assert(balanceCard&&balanceCard.querySelector(".budget-total").textContent===money(340000),"Current balance missing from card");
+  assert(balanceCard.querySelector(".budget-kpis .negative").textContent===money(-460000),"Spending must be shown as an outflow");
+  assert($("budgetContent").querySelector('[data-kind="expense"]>summary strong').textContent===money(-1300000),"Expense group lost its sign");
+  assert(!balanceCard.contains($("budgetPlanGlance")),"Spending budget nested inside current balance");
+  const balanceAmount=(value)=>{
+   const template=document.createElement("template");
+   template.innerHTML=accountingSummary({...accounting,current:value},true);
+   return template.content.querySelector(".budget-total");
+  };
+  assert(balanceAmount(null).textContent==="—"&&balanceAmount(0).textContent===money(0),"Unknown balance conflated with zero");
+  assert(balanceAmount(-12345).textContent===money(-12345)&&balanceAmount(-12345).classList.contains("negative"),"Negative balance or decimal currency display changed");
   const bill=$("budgetContent").querySelector('[data-ui-key="agreement:bill"]');
   assert(bill,"Budget payment row unavailable");bill.parentElement.open=true;bill.open=true;renderBudget();
   assert($("budgetContent").querySelector('[data-ui-key="agreement:bill"]').open,"Open payment details lost on refresh");
@@ -120,9 +132,9 @@ const server=createServer((req,res)=>{
  const path=new URL(req.url,"http://127.0.0.1").pathname;
  res.setHeader("Content-Security-Policy","default-src 'self' data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; font-src 'self' data:");
  if(path==="/"){res.setHeader("Content-Type","text/html; charset=utf-8");return res.end(html);}
- const allowed=new Set(["/history-ui.js","/raw-bank-ui.js","/shopping-core.js","/shopping-ui.js","/learn2count.css","/ui-state.js","/manifest.webmanifest","/icon.svg"]);
+ const allowed=new Set(["/history-ui.js","/raw-bank-ui.js","/shopping-core.js","/shopping-ui.js","/learn2count.css","/ui-state.js","/manifest.webmanifest","/icon.svg","/balance-engraving.svg"]);
  if(!allowed.has(path)){res.statusCode=404;return res.end();}
- try{const file=new URL(path.slice(1),root);res.setHeader("Content-Type",path.endsWith(".js")?"text/javascript; charset=utf-8":path.endsWith(".css")?"text/css; charset=utf-8":"application/octet-stream");res.end(readFileSync(file));}catch{res.statusCode=404;res.end();}
+ try{const file=new URL(path.slice(1),root);res.setHeader("Content-Type",path.endsWith(".js")?"text/javascript; charset=utf-8":path.endsWith(".css")?"text/css; charset=utf-8":path.endsWith(".svg")?"image/svg+xml":"application/octet-stream");res.end(readFileSync(file));}catch{res.statusCode=404;res.end();}
 });
 await new Promise(r=>server.listen(0,"127.0.0.1",r));
 const profile=mkdtempSync(join(tmpdir(),"l2c-chrome-"));

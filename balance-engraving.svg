@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 164 152" fill="none">
+  <defs>
+    <path id="line" d="M-15-14C33 38-17 56 13 83s75 23 160 72"/>
+    <g id="pair"><use xlink:href="#line"/><use xlink:href="#line" x="3"/></g>
+    <g id="four"><use xlink:href="#pair"/><use xlink:href="#pair" x="6"/></g>
+    <g id="eight"><use xlink:href="#four"/><use xlink:href="#four" x="12"/></g>
+    <g id="sixteen"><use xlink:href="#eight"/><use xlink:href="#eight" x="24"/></g>
+  </defs>
+  <g stroke="#909792" stroke-opacity=".5" stroke-width=".55">
+    <use xlink:href="#sixteen"/><use xlink:href="#sixteen" x="48"/>
+  </g>
+</svg>
