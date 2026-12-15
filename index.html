@@ -885,7 +885,7 @@ function accountingSummary(a,glance=false){
  if(!a)return '<div class="muted">Aktuelt rådighedsbeløb</div><div class="budget-total muted">—</div><p class="muted budget-small">Afventer den fælles regnskabsberegning.</p>';
  const current=m(a.current);
  const headline=glance?current.replace(/(kr\.)$/,"<small>$1</small>"):current;
- let h='<div class="muted">Aktuelt rådighedsbeløb</div><div class="budget-total '+(!Number.isSafeInteger(a.current)?"muted":a.current<0?"negative":"")+'">'+headline+'</div><div class="budget-kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div><span class="muted">Periodens rådighedsbeløb</span><strong>'+m(a.allowance)+'</strong></div><div><span class="muted">Forbrug inkl. foreløbige betalinger</span><strong class="negative">'+(glance?budgetDisplayAmount(a.spending,true):m(a.spending))+'</strong></div></div>';
+ let h='<div class="muted">Aktuelt rådighedsbeløb</div><div class="budget-total '+(!Number.isSafeInteger(a.current)?"muted":a.current<0?"negative":"")+'">'+headline+'</div><div class="budget-kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div><span class="muted">Periodens rådighedsbeløb</span><strong>'+m(a.allowance)+'</strong></div><div><span class="muted">'+(glance?"Forbrug":"Forbrug inkl. foreløbige betalinger")+'</span><strong class="negative">'+(glance?budgetDisplayAmount(a.spending,true):m(a.spending))+'</strong></div></div>';
  if(glance)return '<div class="balance-card">'+h+'</div><div id="budgetPlanGlance" class="ux-plan-glance" hidden></div>';
  const difference=a.provisionalDifference??a.difference,quality=accountingQuality(a);
  let extra=line("Banksaldo uden opsparing",a.booked);
